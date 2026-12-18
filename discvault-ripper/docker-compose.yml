@@ -10,6 +10,8 @@ services:
     image: ghcr.io/qwer8qaz8/discvault:latest
     restart: on-failure
     privileged: true
+    ports:
+      - "8384:8383"
     device_cgroup_rules:
       - 'b 11:* rmw'
       - 'c 21:* rmw'

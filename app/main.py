@@ -5,8 +5,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, load_settings, save_settings
@@ -84,3 +84,55 @@ def get_library() -> dict:
                 })
         categories[cat] = items
     return categories
+
+
+MCP_TOOLS = [
+    {"name": "discvault_status", "description": "Get live ripper status, drive presence, and logs.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_scan", "description": "Trigger an immediate optical drive scan and rip.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_eject", "description": "Eject the optical disc drive.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_library", "description": "List ripped Movies, TV, and Music.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_get_settings", "description": "Read DiscVault settings.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_update_settings", "description": "Update DiscVault settings fields.", "inputSchema": {"type": "object", "properties": {"settings": {"type": "object"}}}},
+]
+
+
+@app.post("/mcp")
+async def mcp_endpoint(request: Request) -> JSONResponse:
+    body = await request.json()
+    req_id = body.get("id")
+    method = body.get("method", "")
+    params = body.get("params") or {}
+
+    if method == "initialize":
+        result = {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "DiscVault", "version": "0.2.2"},
+        }
+    elif method == "tools/list":
+        result = {"tools": MCP_TOOLS}
+    elif method == "tools/call":
+        import json as _json
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        if name == "discvault_status":
+            payload = get_status()
+        elif name == "discvault_scan":
+            payload = trigger_scan()
+        elif name == "discvault_eject":
+            payload = eject_disc()
+        elif name == "discvault_library":
+            payload = get_library()
+        elif name == "discvault_get_settings":
+            payload = get_settings().model_dump()
+        elif name == "discvault_update_settings":
+            cur = load_settings().model_dump()
+            cur.update(args.get("settings") or {})
+            payload = save_settings(Settings(**cur)).model_dump()
+        else:
+            return JSONResponse({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}})
+        result = {"content": [{"type": "text", "text": _json.dumps(payload, indent=2)}]}
+    else:
+        result = {}
+
+    return JSONResponse({"jsonrpc": "2.0", "id": req_id, "result": result})
