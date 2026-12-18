@@ -10,9 +10,8 @@ services:
     image: ghcr.io/qwer8qaz8/discvault:latest
     restart: on-failure
     privileged: true
-    devices:
-      - /dev/sr0:/dev/sr0
     volumes:
+      - /dev:/dev
       - ${APP_DATA_DIR}/data/config:/config
       - ${APP_DATA_DIR}/data/staging:/staging
       - ${UMBREL_ROOT}/home/Downloads/DiscVault:/media

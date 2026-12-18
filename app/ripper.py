@@ -98,11 +98,22 @@ class DiscWatcher:
         self.status.log(f"Eject requested on {settings.device} (exit={res.returncode}).")
         return res.returncode == 0
 
+    def _resolve_device(self, configured: str) -> Optional[str]:
+        """Return configured device if present, otherwise auto-detect /dev/sr* or /dev/cdrom."""
+        if Path(configured).exists():
+            return configured
+        for candidate in sorted(Path("/dev").glob("sr*")) + [Path("/dev/cdrom")]:
+            if candidate.exists():
+                return str(candidate)
+        return None
+
     def _loop(self) -> None:
         while not self._stop_event.is_set():
             settings = load_settings()
-            dev_path = Path(settings.device)
-            self.status.device_present = dev_path.exists()
+            resolved = self._resolve_device(settings.device)
+            self.status.device_present = resolved is not None
+            if resolved and resolved != settings.device:
+                settings.device = resolved
 
             if settings.auto_rip and self.status.device_present and self.status.state in ("idle", "completed", "error"):
                 try:
