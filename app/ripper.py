@@ -1,0 +1,393 @@
+"""Background disc watcher, ripper, transcoder, and cloud-sync worker."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from mutagen.easyid3 import EasyID3
+from mutagen.flac import FLAC
+
+from app.config import Settings, load_settings
+from app.metadata import DiscMetadata, identify_audio_cd, identify_dvd
+
+
+@dataclass
+class RipStatus:
+    state: str = "idle"  # idle | detecting | ripping | encoding | syncing | completed | error
+    disc_type: Optional[str] = None  # audio_cd | movie | tv
+    disc_title: Optional[str] = None
+    progress_percent: float = 0.0
+    current_task: str = "Waiting for disc..."
+    last_completed: Optional[str] = None
+    last_error: Optional[str] = None
+    device_present: bool = False
+    makemkv_available: bool = False
+    logs: deque[str] = field(default_factory=lambda: deque(maxlen=150))
+
+    def log(self, msg: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        self.logs.append(f"[{ts}] {msg}")
+
+    def to_dict(self) -> dict:
+        return {
+            "state": self.state,
+            "disc_type": self.disc_type,
+            "disc_title": self.disc_title,
+            "progress_percent": round(self.progress_percent, 1),
+            "current_task": self.current_task,
+            "last_completed": self.last_completed,
+            "last_error": self.last_error,
+            "device_present": self.device_present,
+            "makemkv_available": self.makemkv_available,
+            "logs": list(self.logs),
+        }
+
+
+def run_cmd(cmd: list[str], cwd: Optional[Path] = None, timeout: Optional[int] = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+    )
+
+
+class DiscWatcher:
+    def __init__(self) -> None:
+        self.status = RipStatus()
+        self.status.makemkv_available = shutil.which("makemkvcon") is not None
+        self._stop_event = threading.Event()
+        self._trigger_event = threading.Event()
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+        self._last_signature: Optional[str] = None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="DiscWatcher")
+        self._thread.start()
+        self.status.log("DiscVault watcher started.")
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._trigger_event.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+
+    def trigger_scan(self) -> None:
+        self._last_signature = None
+        self._trigger_event.set()
+
+    def eject_disc(self) -> bool:
+        settings = load_settings()
+        res = run_cmd(["eject", settings.device])
+        self._last_signature = None
+        self.status.log(f"Eject requested on {settings.device} (exit={res.returncode}).")
+        return res.returncode == 0
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            settings = load_settings()
+            dev_path = Path(settings.device)
+            self.status.device_present = dev_path.exists()
+
+            if settings.auto_rip and self.status.device_present and self.status.state in ("idle", "completed", "error"):
+                try:
+                    self._check_and_process(settings)
+                except Exception as exc:
+                    self.status.state = "error"
+                    self.status.last_error = str(exc)
+                    self.status.current_task = f"Error: {exc}"
+                    self.status.log(f"ERROR: {exc}")
+
+            self._trigger_event.wait(timeout=5.0)
+            self._trigger_event.clear()
+
+    def _probe_disc(self, device: str) -> tuple[Optional[str], Optional[str], dict]:
+        """Return (disc_kind, signature, info) or (None, None, {}) if no disc."""
+        # 1. Check Audio CD via cd-discid
+        cd_res = run_cmd(["cd-discid", device], timeout=10)
+        if cd_res.returncode == 0 and cd_res.stdout.strip():
+            parts = cd_res.stdout.strip().split()
+            disc_id = parts[0]
+            track_count = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
+            return ("audio_cd", f"cd:{disc_id}", {"disc_id": disc_id, "track_count": track_count})
+
+        # 2. Check DVD via blkid + lsdvd
+        blkid_res = run_cmd(["blkid", "-o", "export", device], timeout=10)
+        label = ""
+        uuid = ""
+        if blkid_res.returncode == 0:
+            for line in blkid_res.stdout.splitlines():
+                if line.startswith("LABEL="):
+                    label = line.split("=", 1)[1].strip()
+                elif line.startswith("UUID="):
+                    uuid = line.split("=", 1)[1].strip()
+
+        lsdvd_res = run_cmd(["lsdvd", "-Op", device], timeout=20)
+        if lsdvd_res.returncode == 0 and lsdvd_res.stdout.strip():
+            durations = self._parse_lsdvd_durations(lsdvd_res.stdout)
+            sig = f"dvd:{label}:{uuid}:{len(durations)}"
+            return ("dvd", sig, {"label": label, "durations": durations})
+
+        return (None, None, {})
+
+    @staticmethod
+    def _parse_lsdvd_durations(output: str) -> list[tuple[int, int]]:
+        """Parse lsdvd -Op output into list of (track_num, duration_seconds)."""
+        durations: list[tuple[int, int]] = []
+        # Match 'ix' => 1, ... 'length' => 5432.12
+        tracks = re.findall(r"'ix'\s*=>\s*(\d+).*?'length'\s*=>\s*([\d.]+)", output, re.DOTALL)
+        for ix, length in tracks:
+            durations.append((int(ix), int(float(length))))
+        return durations
+
+    def _check_and_process(self, settings: Settings) -> None:
+        kind, signature, info = self._probe_disc(settings.device)
+        if not kind or not signature:
+            self._last_signature = None
+            return
+
+        if signature == self._last_signature:
+            return
+
+        self._last_signature = signature
+        self.status.last_error = None
+        self.status.state = "detecting"
+        self.status.progress_percent = 0.0
+        self.status.current_task = "Identifying inserted disc..."
+        self.status.log(f"Detected {kind} ({signature})")
+
+        if kind == "audio_cd":
+            self._process_audio_cd(settings, info)
+        elif kind == "dvd":
+            self._process_dvd(settings, info)
+
+    def _process_audio_cd(self, settings: Settings, info: dict) -> None:
+        meta = identify_audio_cd(info["disc_id"], info["track_count"])
+        self.status.disc_type = "audio_cd"
+        self.status.disc_title = f"{meta.artist} - {meta.title}"
+        self.status.log(f"Identified Audio CD ({meta.source}): {self.status.disc_title}")
+
+        staging = Path(settings.staging_dir) / f"cd_{info['disc_id']}"
+        staging.mkdir(parents=True, exist_ok=True)
+        out_dir = Path(settings.media_dir) / "Music" / meta.folder_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        self.status.state = "ripping"
+        self.status.current_task = f"Ripping Audio CD: {self.status.disc_title}"
+        rip = run_cmd(["cdparanoia", "-B", "-d", settings.device], cwd=staging)
+        if rip.returncode != 0:
+            raise RuntimeError(f"cdparanoia failed: {rip.stderr.strip()}")
+
+        wav_files = sorted(staging.glob("track*.wav"))
+        total = max(len(wav_files), 1)
+        self.status.state = "encoding"
+
+        for idx, wav in enumerate(wav_files, start=1):
+            track_meta = meta.tracks[idx - 1] if idx - 1 < len(meta.tracks) else None
+            track_title = track_meta.title if track_meta else f"Track {idx:02d}"
+            safe_track = re.sub(r'[\\/:*?"<>|]', "", track_title).strip()
+            ext = "flac" if settings.cd_format == "flac" else "mp3"
+            dest = out_dir / f"{idx:02d} - {safe_track}.{ext}"
+
+            self.status.current_task = f"Encoding track {idx}/{total}: {track_title}"
+            self.status.progress_percent = ((idx - 1) / total) * 100.0
+
+            ff_cmd = ["ffmpeg", "-y", "-i", str(wav)]
+            if ext == "flac":
+                ff_cmd += ["-c:a", "flac", str(dest)]
+            else:
+                ff_cmd += ["-c:a", "libmp3lame", "-q:a", "0", str(dest)]
+
+            enc = run_cmd(ff_cmd)
+            if enc.returncode != 0:
+                raise RuntimeError(f"ffmpeg failed on {wav.name}: {enc.stderr.strip()}")
+
+            self._tag_audio(dest, meta, idx, track_title)
+
+        if settings.delete_staging_after_encode:
+            shutil.rmtree(staging, ignore_errors=True)
+
+        self._maybe_cloud_sync(settings, out_dir, f"Music/{meta.folder_name}")
+        self._finish_job(settings, self.status.disc_title)
+
+    @staticmethod
+    def _tag_audio(path: Path, meta: DiscMetadata, track_num: int, track_title: str) -> None:
+        try:
+            if path.suffix == ".flac":
+                audio = FLAC(str(path))
+                audio["title"] = track_title
+                audio["artist"] = meta.artist or "Unknown Artist"
+                audio["album"] = meta.title
+                audio["tracknumber"] = str(track_num)
+                if meta.year:
+                    audio["date"] = meta.year
+                audio.save()
+            elif path.suffix == ".mp3":
+                audio = EasyID3(str(path))
+                audio["title"] = track_title
+                audio["artist"] = meta.artist or "Unknown Artist"
+                audio["album"] = meta.title
+                audio["tracknumber"] = str(track_num)
+                if meta.year:
+                    audio["date"] = meta.year
+                audio.save()
+        except Exception:
+            pass
+
+    def _process_dvd(self, settings: Settings, info: dict) -> None:
+        durations_list: list[tuple[int, int]] = info.get("durations", [])
+        meta = identify_dvd(
+            info.get("label", ""),
+            [d for _, d in durations_list],
+            tmdb_api_key=settings.tmdb_api_key,
+            min_title_seconds=settings.dvd_min_title_seconds,
+        )
+        self.status.disc_type = meta.kind
+        self.status.disc_title = meta.folder_name
+        self.status.log(f"Identified DVD ({meta.kind}, {meta.source}): {meta.folder_name}")
+
+        # Select titles to rip
+        if meta.kind == "tv":
+            selected = [t for t, dur in durations_list if dur >= settings.dvd_min_title_seconds]
+        else:
+            # Pick longest title for movie
+            longest = max(durations_list, key=lambda x: x[1], default=(1, 0))
+            selected = [longest[0]]
+
+        if not selected:
+            selected = [1]
+
+        if meta.kind == "tv":
+            season_num = meta.season or 1
+            out_dir = Path(settings.media_dir) / "TV" / meta.safe_title / f"Season {season_num:02d}"
+            rel_sync = f"TV/{meta.safe_title}/Season {season_num:02d}"
+        else:
+            out_dir = Path(settings.media_dir) / "Movies" / meta.folder_name
+            rel_sync = f"Movies/{meta.folder_name}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        ext = "mp4" if settings.dvd_format == "mp4" else "mkv"
+        total = len(selected)
+
+        # If MakeMKV is installed, rip raw MKV to staging first then compress with HandBrake & delete raw MKV.
+        # Otherwise, HandBrakeCLI + libdvdcss2 decrypts and compresses directly in one pass.
+        if self.status.makemkv_available:
+            staging = Path(settings.staging_dir) / f"dvd_{int(time.time())}"
+            staging.mkdir(parents=True, exist_ok=True)
+            self.status.state = "ripping"
+            self.status.current_task = f"Decrypting DVD with MakeMKV: {meta.safe_title}"
+            mk_res = run_cmd(["makemkvcon", "mkv", f"dev:{settings.device}", "all", str(staging)])
+            if mk_res.returncode != 0:
+                raise RuntimeError(f"makemkvcon failed: {mk_res.stderr.strip()}")
+
+            mkv_files = sorted(staging.glob("*.mkv"))
+            self.status.state = "encoding"
+            for idx, mkv in enumerate(mkv_files, start=1):
+                name = (
+                    f"{meta.safe_title} - S{meta.season or 1:02d}E{idx:02d}.{ext}"
+                    if meta.kind == "tv"
+                    else f"{meta.folder_name}.{ext}" if idx == 1 else f"{meta.folder_name} - Part {idx}.{ext}"
+                )
+                dest = out_dir / name
+                self.status.current_task = f"Compressing {idx}/{len(mkv_files)} with HandBrake..."
+                self._run_handbrake(mkv, dest, settings, base_pct=(idx - 1) / max(len(mkv_files), 1) * 100.0, span=100.0 / max(len(mkv_files), 1))
+                if settings.delete_staging_after_encode:
+                    mkv.unlink(missing_ok=True)
+            if settings.delete_staging_after_encode:
+                shutil.rmtree(staging, ignore_errors=True)
+        else:
+            self.status.state = "encoding"
+            for idx, title_num in enumerate(selected, start=1):
+                name = (
+                    f"{meta.safe_title} - S{meta.season or 1:02d}E{idx:02d}.{ext}"
+                    if meta.kind == "tv"
+                    else f"{meta.folder_name}.{ext}"
+                )
+                dest = out_dir / name
+                self.status.current_task = f"Ripping & compressing title {title_num} ({idx}/{total})..."
+                self._run_handbrake(
+                    Path(settings.device),
+                    dest,
+                    settings,
+                    title_num=title_num,
+                    base_pct=(idx - 1) / total * 100.0,
+                    span=100.0 / total,
+                )
+
+        self._maybe_cloud_sync(settings, out_dir, rel_sync)
+        self._finish_job(settings, meta.folder_name)
+
+    def _run_handbrake(
+        self,
+        source: Path,
+        dest: Path,
+        settings: Settings,
+        title_num: Optional[int] = None,
+        base_pct: float = 0.0,
+        span: float = 100.0,
+    ) -> None:
+        cmd = [
+            "HandBrakeCLI",
+            "-i", str(source),
+            "-o", str(dest),
+            "-Z", settings.handbrake_preset,
+            "-q", str(settings.handbrake_quality_rf),
+            "--all-subtitles",
+            "--subtitle-burned=none",
+        ]
+        if title_num is not None:
+            cmd += ["-t", str(title_num)]
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            m = re.search(r"(\d+\.\d+)\s*%", line)
+            if m:
+                pct = float(m.group(1))
+                self.status.progress_percent = min(99.9, base_pct + (pct / 100.0) * span)
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"HandBrakeCLI failed with exit code {rc}")
+
+    def _maybe_cloud_sync(self, settings: Settings, local_dir: Path, remote_subpath: str) -> None:
+        if not settings.cloud_sync_enabled or not settings.rclone_remote.strip():
+            return
+        self.status.state = "syncing"
+        self.status.current_task = f"Syncing to cloud: {settings.rclone_remote}/{remote_subpath}"
+        self.status.log(self.status.current_task)
+        res = run_cmd(["rclone", "copy", str(local_dir), f"{settings.rclone_remote.rstrip('/')}/{remote_subpath}"])
+        if res.returncode != 0:
+            self.status.log(f"Cloud sync warning: {res.stderr.strip()}")
+        else:
+            self.status.log("Cloud sync completed.")
+
+    def _finish_job(self, settings: Settings, label: str) -> None:
+        self.status.progress_percent = 100.0
+        self.status.state = "completed"
+        self.status.last_completed = label
+        self.status.current_task = f"Completed: {label}"
+        self.status.log(f"Completed: {label}")
+        if settings.eject_after_rip:
+            run_cmd(["eject", settings.device])
+            self.status.log("Disc ejected.")

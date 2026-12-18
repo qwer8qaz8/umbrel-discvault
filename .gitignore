@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+data/
+*.mkv
+*.mp4
+*.flac
+*.mp3
+.env

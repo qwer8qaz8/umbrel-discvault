@@ -1,0 +1,44 @@
+"""Unit tests for DiscVault metadata parsing, classification, and config."""
+
+from pathlib import Path
+from app.config import Settings, load_settings, save_settings
+from app.metadata import clean_dvd_label, classify_dvd_titles, identify_dvd
+
+
+def test_clean_dvd_label_movie():
+    query, year, season = clean_dvd_label("THE_MATRIX_1999_WS_R1")
+    assert query == "The Matrix"
+    assert year == "1999"
+    assert season is None
+
+
+def test_clean_dvd_label_tv_series():
+    query, year, season = clean_dvd_label("BREAKING_BAD_S02_DISC1")
+    assert query == "Breaking Bad"
+    assert season == 2
+
+
+def test_classify_dvd_titles():
+    # Single 2-hour movie + short trailers
+    assert classify_dvd_titles([7200, 120, 90]) == "movie"
+    # Four 22-minute TV episodes
+    assert classify_dvd_titles([1320, 1340, 1310, 1350, 60]) == "tv"
+
+
+def test_identify_dvd_fallback():
+    meta = identify_dvd("INCEPTION_2010_DVD", [8880, 180], tmdb_api_key="")
+    assert meta.kind == "movie"
+    assert meta.title == "Inception"
+    assert meta.year == "2010"
+    assert meta.folder_name == "Inception (2010)"
+
+
+def test_settings_roundtrip(tmp_path: Path):
+    cfg_dir = str(tmp_path)
+    s = Settings(config_dir=cfg_dir, dvd_format="mkv", handbrake_quality_rf=18, cloud_sync_enabled=True, rclone_remote="gdrive:Media")
+    save_settings(s)
+    loaded = load_settings(cfg_dir)
+    assert loaded.dvd_format == "mkv"
+    assert loaded.handbrake_quality_rf == 18
+    assert loaded.cloud_sync_enabled is True
+    assert loaded.rclone_remote == "gdrive:Media"

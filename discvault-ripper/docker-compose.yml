@@ -1,0 +1,24 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: discvault-ripper_web_1
+      APP_PORT: 8383
+
+  web:
+    image: ghcr.io/qwer8qaz8/discvault:latest
+    restart: on-failure
+    privileged: true
+    devices:
+      - /dev/sr0:/dev/sr0
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/config
+      - ${APP_DATA_DIR}/data/staging:/staging
+      - ${UMBREL_ROOT}/home/Downloads/DiscVault:/media
+    environment:
+      - DISCVAULT_DEVICE=/dev/sr0
+      - DISCVAULT_MEDIA_DIR=/media
+      - DISCVAULT_STAGING_DIR=/staging
+      - DISCVAULT_CONFIG_DIR=/config
+      - DISCVAULT_PORT=8383

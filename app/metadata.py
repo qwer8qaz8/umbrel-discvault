@@ -1,0 +1,182 @@
+"""Disc identification and metadata lookup for DVDs and Audio CDs."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+import httpx
+import musicbrainzngs
+
+musicbrainzngs.set_useragent("DiscVault", "0.1.0", "https://github.com/qwer8qaz8/umbrel-discvault")
+
+NOISE_TOKENS = {
+    "WS", "FS", "FS_WS", "DVD", "DVD_VIDEO", "DISC", "DISC1", "DISC2",
+    "D1", "D2", "NTSC", "PAL", "R1", "R2", "SPECIAL", "EDITION",
+    "WIDESCREEN", "FULLSCREEN", "UNRATED", "EXTENDED", "COLLECTORS",
+    "16X9", "AC3", "DTS", "VOL", "VOLUME",
+}
+
+
+@dataclass
+class TrackMeta:
+    number: int
+    title: str
+
+
+@dataclass
+class DiscMetadata:
+    kind: str  # "movie" | "tv" | "audio_cd"
+    title: str
+    year: Optional[str] = None
+    artist: Optional[str] = None
+    season: Optional[int] = None
+    tracks: list[TrackMeta] = field(default_factory=list)
+    source: str = "disc_label"
+
+    @property
+    def safe_title(self) -> str:
+        cleaned = re.sub(r'[\\/:*?"<>|]', "", self.title).strip()
+        return cleaned or "Unknown Disc"
+
+    @property
+    def folder_name(self) -> str:
+        if self.kind == "movie":
+            return f"{self.safe_title} ({self.year})" if self.year else self.safe_title
+        if self.kind == "tv":
+            return self.safe_title
+        artist = re.sub(r'[\\/:*?"<>|]', "", self.artist or "Unknown Artist").strip()
+        return f"{artist}/{self.safe_title}"
+
+
+def clean_dvd_label(raw_label: str) -> tuple[str, Optional[str], Optional[int]]:
+    """Parse an ISO9660 DVD volume label into (title_query, year, season)."""
+    if not raw_label:
+        return ("Unknown DVD", None, None)
+
+    text = raw_label.strip().replace("_", " ").replace(".", " ")
+    year_match = re.search(r"\b(19\d{2}|20\d{2})\b", text)
+    year = year_match.group(1) if year_match else None
+
+    season = None
+    season_match = re.search(r"\bS(?:EASON)?\s*0?(\d{1,2})\b", text, re.IGNORECASE)
+    if season_match:
+        season = int(season_match.group(1))
+        text = text[:season_match.start()] + " " + text[season_match.end():]
+
+    # Remove trailing disc indicators like D1, DISC 1
+    text = re.sub(r"\bD(?:ISC)?\s*\d+\b", "", text, flags=re.IGNORECASE)
+    if year:
+        text = text.replace(year, "")
+
+    tokens = [t for t in text.split() if t.upper() not in NOISE_TOKENS]
+    query = " ".join(tokens).strip().title() or raw_label.strip()
+    return (query, year, season)
+
+
+def classify_dvd_titles(durations_seconds: list[int], min_seconds: int = 600) -> str:
+    """Classify a DVD as 'tv' or 'movie' based on title duration distribution."""
+    feature_titles = [d for d in durations_seconds if d >= min_seconds]
+    if not feature_titles:
+        return "movie"
+    episode_like = [d for d in feature_titles if 900 <= d <= 3900]
+    long_movies = [d for d in feature_titles if d >= 4200]
+    if len(episode_like) >= 3 and not long_movies:
+        return "tv"
+    return "movie"
+
+
+def identify_dvd(
+    raw_label: str,
+    title_durations: list[int],
+    tmdb_api_key: str = "",
+    min_title_seconds: int = 600,
+) -> DiscMetadata:
+    """Identify a DVD using volume label, title lengths, and optional TMDb lookup."""
+    query, year, season = clean_dvd_label(raw_label)
+    kind = "tv" if season is not None else classify_dvd_titles(title_durations, min_title_seconds)
+
+    if tmdb_api_key and query and query != "Unknown DVD":
+        endpoint = "tv" if kind == "tv" else "movie"
+        params = {"api_key": tmdb_api_key, "query": query}
+        if year and kind == "movie":
+            params["year"] = year
+        try:
+            resp = httpx.get(
+                f"https://api.themoviedb.org/3/search/{endpoint}",
+                params=params,
+                timeout=8.0,
+            )
+            if resp.status_code == 200:
+                results = resp.json().get("results") or []
+                if results:
+                    top = results[0]
+                    title = top.get("title") or top.get("name") or query
+                    date_str = top.get("release_date") or top.get("first_air_date") or ""
+                    resolved_year = date_str[:4] if len(date_str) >= 4 else year
+                    return DiscMetadata(
+                        kind=kind,
+                        title=title,
+                        year=resolved_year,
+                        season=season or (1 if kind == "tv" else None),
+                        source="tmdb",
+                    )
+        except Exception:
+            pass
+
+    return DiscMetadata(
+        kind=kind,
+        title=query,
+        year=year,
+        season=season or (1 if kind == "tv" else None),
+        source="disc_label",
+    )
+
+
+def identify_audio_cd(disc_id: str, track_count: int) -> DiscMetadata:
+    """Look up an audio CD on MusicBrainz by DiscID."""
+    if disc_id:
+        try:
+            result = musicbrainzngs.get_releases_by_discid(
+                disc_id, includes=["artists", "recordings"]
+            )
+            disc = result.get("disc") or {}
+            releases = disc.get("release-list") or []
+            if releases:
+                rel = releases[0]
+                album = rel.get("title", "Unknown Album")
+                artist_credit = rel.get("artist-credit") or []
+                artist = (
+                    artist_credit[0].get("artist", {}).get("name", "Unknown Artist")
+                    if artist_credit and isinstance(artist_credit[0], dict)
+                    else "Unknown Artist"
+                )
+                date = rel.get("date", "")
+                year = date[:4] if len(date) >= 4 else None
+                tracks: list[TrackMeta] = []
+                for medium in rel.get("medium-list") or []:
+                    for trk in medium.get("track-list") or []:
+                        num = int(trk.get("position", len(tracks) + 1))
+                        rec = trk.get("recording") or {}
+                        tracks.append(TrackMeta(number=num, title=rec.get("title", f"Track {num:02d}")))
+                    if tracks:
+                        break
+                return DiscMetadata(
+                    kind="audio_cd",
+                    title=album,
+                    artist=artist,
+                    year=year,
+                    tracks=tracks,
+                    source="musicbrainz",
+                )
+        except Exception:
+            pass
+
+    return DiscMetadata(
+        kind="audio_cd",
+        title=f"Audio CD ({disc_id[:8]})" if disc_id else "Unknown Audio CD",
+        artist="Unknown Artist",
+        tracks=[TrackMeta(number=i, title=f"Track {i:02d}") for i in range(1, track_count + 1)],
+        source="fallback",
+    )
