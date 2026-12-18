@@ -403,8 +403,11 @@ class DiscWatcher:
         cmd = ["HandBrakeCLI", "-i", str(source), "--scan"]
         if title_num is not None:
             cmd += ["-t", str(title_num)]
-        res = run_cmd(cmd, timeout=30)
-        output = (res.stdout or "") + "\n" + (res.stderr or "")
+        try:
+            res = run_cmd(cmd, timeout=120)
+            output = (res.stdout or "") + "\n" + (res.stderr or "")
+        except subprocess.TimeoutExpired:
+            return (720, 480, True)
         size_match = re.search(r"size:\s*(\d+)x(\d+)", output)
         width = int(size_match.group(1)) if size_match else 720
         height = int(size_match.group(2)) if size_match else 480
