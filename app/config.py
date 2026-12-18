@@ -26,6 +26,7 @@ class Settings(BaseModel):
     cd_format: str = "flac"  # flac | mp3
 
     tmdb_api_key: str = ""
+    discord_webhook_url: str = ""
     cloud_sync_enabled: bool = False
     rclone_remote: str = ""
 

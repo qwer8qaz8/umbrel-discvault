@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+import httpx
 from mutagen.easyid3 import EasyID3
 from mutagen.flac import FLAC
 
@@ -143,6 +144,7 @@ class DiscWatcher:
                     self.status.last_error = str(exc)
                     self.status.current_task = f"Error: {exc}"
                     self.status.log(f"ERROR: {exc}")
+                    self._notify_discord(settings, "DiscVault Error", str(exc), 0xF87171)
 
             self._trigger_event.wait(timeout=5.0)
             self._trigger_event.clear()
@@ -151,31 +153,44 @@ class DiscWatcher:
         """Return (disc_kind, signature, info) or (None, None, {}) if no disc."""
         # 1. Check DVD / filesystem FIRST (Audio CDs have no UDF/ISO9660 filesystem,
         #    whereas cd-discid can return 0 on a DVD TOC and misclassify it as an Audio CD).
-        blkid_res = run_cmd(["blkid", "-o", "export", device], timeout=10)
-        label = ""
-        uuid = ""
-        fs_type = ""
-        if blkid_res.returncode == 0:
-            for line in blkid_res.stdout.splitlines():
-                if line.startswith("LABEL="):
-                    label = line.split("=", 1)[1].strip()
-                elif line.startswith("UUID="):
-                    uuid = line.split("=", 1)[1].strip()
-                elif line.startswith("TYPE="):
-                    fs_type = line.split("=", 1)[1].strip().lower()
+        for attempt in range(2):
+            blkid_res = run_cmd(["blkid", "-o", "export", device], timeout=10)
+            label = ""
+            uuid = ""
+            fs_type = ""
+            if blkid_res.returncode == 0:
+                for line in blkid_res.stdout.splitlines():
+                    if line.startswith("LABEL="):
+                        label = line.split("=", 1)[1].strip()
+                    elif line.startswith("UUID="):
+                        uuid = line.split("=", 1)[1].strip()
+                    elif line.startswith("TYPE="):
+                        fs_type = line.split("=", 1)[1].strip().lower()
 
-        lsdvd_res = run_cmd(["lsdvd", "-Op", device], timeout=20)
-        if lsdvd_res.returncode == 0 and lsdvd_res.stdout.strip():
-            durations = self._parse_lsdvd_durations(lsdvd_res.stdout)
-            if durations:
-                sig = f"dvd:{label}:{uuid}:{len(durations)}"
-                return ("dvd", sig, {"label": label, "durations": durations})
+            lsdvd_res = run_cmd(["lsdvd", "-Op", device], timeout=25)
+            if lsdvd_res.returncode == 0 and lsdvd_res.stdout.strip():
+                durations = self._parse_lsdvd_durations(lsdvd_res.stdout)
+                if durations:
+                    sig = f"dvd:{label}:{uuid}:{len(durations)}"
+                    return ("dvd", sig, {"label": label, "durations": durations})
+
+            # If drive is still spinning up, wait briefly and retry once before checking CD
+            if attempt == 0 and not fs_type:
+                time.sleep(2.5)
+            else:
+                break
 
         # If blkid found a UDF/ISO9660 filesystem, don't treat it as an Audio CD
         if fs_type in ("udf", "iso9660"):
+            self.status.log(f"Detected {fs_type} disc ({label or 'no label'}), waiting for lsdvd...")
             return (None, None, {})
 
-        # 2. Check Audio CD via cd-discid
+        # 2. Check Audio CD: verify TOC with cdparanoia -Q so a DVD data track is never treated as audio
+        toc_res = run_cmd(["cdparanoia", "-Q", "-d", device], timeout=15)
+        toc_text = (toc_res.stdout or "") + "\n" + (toc_res.stderr or "")
+        if toc_res.returncode != 0 or "Table of contents" not in toc_text:
+            return (None, None, {})
+
         cd_res = run_cmd(["cd-discid", device], timeout=10)
         if cd_res.returncode == 0 and cd_res.stdout.strip():
             parts = cd_res.stdout.strip().split()
@@ -462,12 +477,31 @@ class DiscWatcher:
         else:
             self.status.log("Cloud sync completed.")
 
+    def _notify_discord(self, settings: Settings, title: str, description: str, color: int = 0x38BDF8) -> None:
+        url = (settings.discord_webhook_url or "").strip()
+        if not url:
+            return
+        try:
+            httpx.post(
+                url,
+                json={"embeds": [{"title": title, "description": description, "color": color}]},
+                timeout=6.0,
+            )
+        except Exception as exc:
+            self.status.log(f"Discord webhook warning: {exc}")
+
     def _finish_job(self, settings: Settings, label: str) -> None:
         self.status.progress_percent = 100.0
         self.status.state = "completed"
         self.status.last_completed = label
         self.status.current_task = f"Completed: {label}"
         self.status.log(f"Completed: {label}")
+        self._notify_discord(
+            settings,
+            f"DiscVault Completed: {label}",
+            f"Type: `{self.status.disc_type}` | Source: `{self.status.metadata_source or 'auto'}` | Preset: `{self.status.active_preset or 'auto'}`",
+            0x34D399,
+        )
         if settings.eject_after_rip:
             run_cmd(["eject", settings.device])
             self.status.log("Disc ejected.")

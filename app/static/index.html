@@ -208,6 +208,9 @@
           <label class="field-label">TMDb API Key (Optional &mdash; enhances Movie/TV lookup alongside iTunes &amp; TVMaze)</label>
           <input type="password" id="tmdb_api_key" placeholder="Optional v3 API key" />
 
+          <label class="field-label">Discord Webhook URL (Optional &mdash; notifies on rip completion &amp; errors)</label>
+          <input type="password" id="discord_webhook_url" placeholder="https://discord.com/api/webhooks/..." />
+
           <details class="advanced">
             <summary>Advanced / Manual Overrides</summary>
             <label class="field-label">HandBrake Mode</label>
@@ -317,7 +320,7 @@
       for (const key of ['auto_rip', 'eject_after_rip', 'delete_staging_after_encode', 'cloud_sync_enabled']) {
         document.getElementById(key).checked = !!cfg[key];
       }
-      for (const key of ['dvd_format', 'handbrake_preset', 'handbrake_quality_rf', 'cd_format', 'tmdb_api_key', 'rclone_remote']) {
+      for (const key of ['dvd_format', 'handbrake_preset', 'handbrake_quality_rf', 'cd_format', 'tmdb_api_key', 'discord_webhook_url', 'rclone_remote']) {
         const el = document.getElementById(key);
         if (el) el.value = cfg[key] ?? '';
       }
@@ -330,7 +333,7 @@
       for (const key of ['auto_rip', 'eject_after_rip', 'delete_staging_after_encode', 'cloud_sync_enabled']) {
         current[key] = document.getElementById(key).checked;
       }
-      for (const key of ['dvd_format', 'handbrake_preset', 'cd_format', 'tmdb_api_key', 'rclone_remote']) {
+      for (const key of ['dvd_format', 'handbrake_preset', 'cd_format', 'tmdb_api_key', 'discord_webhook_url', 'rclone_remote']) {
         current[key] = document.getElementById(key).value;
       }
       current.handbrake_quality_rf = parseInt(document.getElementById('handbrake_quality_rf').value || '20', 10);
