@@ -204,8 +204,8 @@ class DiscWatcher:
     def _parse_lsdvd_durations(output: str) -> list[tuple[int, int]]:
         """Parse lsdvd -Op output into list of (track_num, duration_seconds)."""
         durations: list[tuple[int, int]] = []
-        # Match 'ix' => 1, ... 'length' => 5432.12
-        tracks = re.findall(r"'ix'\s*=>\s*(\d+).*?'length'\s*=>\s*([\d.]+)", output, re.DOTALL)
+        # lsdvd -Op uses unquoted Perl hash keys (ix => 1, length => 9132.300)
+        tracks = re.findall(r"['\"]?ix['\"]?\s*=>\s*(\d+).*?['\"]?length['\"]?\s*=>\s*([\d.]+)", output, re.DOTALL)
         for ix, length in tracks:
             durations.append((int(ix), int(float(length))))
         return durations

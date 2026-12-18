@@ -51,3 +51,21 @@ def test_choose_handbrake_preset():
     assert DiscWatcher.choose_handbrake_preset(576) == "HQ 480p30 Surround"
     assert DiscWatcher.choose_handbrake_preset(720) == "HQ 720p30 Surround"
     assert DiscWatcher.choose_handbrake_preset(1080) == "HQ 1080p30 Surround"
+
+
+def test_parse_lsdvd_durations():
+    sample = """our %lsdvd = (
+  device => '/dev/sr0',
+  title => 'HARRY_POTTER_SORCERERS_STONE',
+  track => [
+    {
+      ix => 1,
+      length => 9132.300,
+    },
+    {
+      ix => 2,
+      length => 19.033,
+    },
+  ],
+);"""
+    assert DiscWatcher._parse_lsdvd_durations(sample) == [(1, 9132), (2, 19)]
