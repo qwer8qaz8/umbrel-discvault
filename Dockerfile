@@ -18,22 +18,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libdvdread8 \
     curl \
     ca-certificates \
+    bzip2 \
     build-essential \
-    git \
-    autoconf \
-    automake \
-    libtool \
-    pkg-config \
     rclone \
-    && git clone --depth 1 https://code.videolan.org/videolan/libdvdcss.git /tmp/libdvdcss \
-    && cd /tmp/libdvdcss \
-    && autoreconf -i \
+    && curl -fsSL https://download.videolan.org/pub/libdvdcss/1.4.3/libdvdcss-1.4.3.tar.bz2 -o /tmp/libdvdcss.tar.bz2 \
+    && tar -xjf /tmp/libdvdcss.tar.bz2 -C /tmp \
+    && cd /tmp/libdvdcss-1.4.3 \
     && ./configure --prefix=/usr \
     && make -j"$(nproc)" \
     && make install \
     && ldconfig \
-    && rm -rf /tmp/libdvdcss \
-    && apt-get purge -y build-essential git autoconf automake libtool pkg-config \
+    && rm -rf /tmp/libdvdcss* \
+    && apt-get purge -y build-essential bzip2 \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
