@@ -236,8 +236,9 @@
             <input type="text" id="rclone_remote" placeholder="gdrive:DiscVault" />
           </details>
 
-          <div style="margin-top:14px;display:flex;align-items:center;gap:12px;">
+          <div style="margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
             <button type="submit">Save Settings</button>
+            <button type="button" class="secondary" onclick="testDiscord()">Test Discord</button>
             <span id="saveMsg" class="muted" style="font-size:0.85rem;"></span>
           </div>
         </form>
@@ -348,6 +349,19 @@
 
     async function triggerScan() { await fetch('/api/scan', { method: 'POST' }); fetchStatus(); }
     async function ejectDisc() { await fetch('/api/eject', { method: 'POST' }); fetchStatus(); }
+    async function testDiscord() {
+      const url = document.getElementById('discord_webhook_url').value;
+      const msg = document.getElementById('saveMsg');
+      msg.textContent = 'Testing Discord...';
+      const res = await fetch('/api/test-discord', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ discord_webhook_url: url }),
+      });
+      const d = await res.json();
+      msg.textContent = d.ok ? 'Discord test sent!' : `Error: ${d.error}`;
+      setTimeout(() => msg.textContent = '', 3500);
+    }
     async function debugDrive() {
       const res = await fetch('/api/debug-drive');
       const d = await res.json();

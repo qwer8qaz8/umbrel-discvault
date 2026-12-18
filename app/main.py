@@ -61,6 +61,33 @@ def update_settings(new_settings: Settings) -> Settings:
     return save_settings(new_settings)
 
 
+@app.post("/api/test-discord")
+async def test_discord(request: Request) -> dict:
+    import httpx
+    settings = load_settings()
+    url = (settings.discord_webhook_url or "").strip()
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("discord_webhook_url"):
+            url = str(body["discord_webhook_url"]).strip()
+    except Exception:
+        pass
+    if not url:
+        return {"ok": False, "error": "No Discord webhook URL configured."}
+    try:
+        resp = httpx.post(
+            url,
+            json={"embeds": [{"title": "DiscVault Test Alert", "description": "Your Discord webhook is connected and working!", "color": 0x38BDF8}]},
+            timeout=8.0,
+        )
+        if 200 <= resp.status_code < 300:
+            watcher.status.log("Sent test Discord webhook notification.")
+            return {"ok": True}
+        return {"ok": False, "error": f"Discord returned HTTP {resp.status_code}"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 @app.get("/api/library")
 def get_library() -> dict:
     settings = load_settings()
@@ -117,6 +144,7 @@ MCP_TOOLS = [
     {"name": "discvault_eject", "description": "Eject the optical disc drive.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_library", "description": "List ripped Movies, TV, and Music.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_debug_drive", "description": "Inspect optical drive devices, blkid, lsdvd, and cd-discid.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_test_discord", "description": "Send a test notification to the configured Discord webhook.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_get_settings", "description": "Read DiscVault settings.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_update_settings", "description": "Update DiscVault settings fields.", "inputSchema": {"type": "object", "properties": {"settings": {"type": "object"}}}},
 ]
@@ -151,6 +179,8 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
             payload = get_library()
         elif name == "discvault_debug_drive":
             payload = debug_drive()
+        elif name == "discvault_test_discord":
+            payload = await test_discord(request)
         elif name == "discvault_get_settings":
             payload = get_settings().model_dump()
         elif name == "discvault_update_settings":
