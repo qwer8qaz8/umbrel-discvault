@@ -343,6 +343,29 @@ class DiscWatcher:
         self._maybe_cloud_sync(settings, out_dir, rel_sync)
         self._finish_job(settings, meta.folder_name)
 
+    @staticmethod
+    def choose_handbrake_preset(height: int) -> str:
+        """Select optimal HandBrake preset based on detected source height without upscaling."""
+        if height <= 576:
+            return "HQ 480p30 Surround"
+        if height <= 720:
+            return "HQ 720p30 Surround"
+        return "HQ 1080p30 Surround"
+
+    @staticmethod
+    def probe_video_properties(source: Path, title_num: Optional[int] = None) -> tuple[int, int, bool]:
+        """Scan source video with HandBrakeCLI to detect (width, height, has_surround)."""
+        cmd = ["HandBrakeCLI", "-i", str(source), "--scan"]
+        if title_num is not None:
+            cmd += ["-t", str(title_num)]
+        res = run_cmd(cmd, timeout=30)
+        output = (res.stdout or "") + "\n" + (res.stderr or "")
+        size_match = re.search(r"size:\s*(\d+)x(\d+)", output)
+        width = int(size_match.group(1)) if size_match else 720
+        height = int(size_match.group(2)) if size_match else 480
+        has_surround = bool(re.search(r"(5\.1|6\.1|7\.1)\s*(ch|channel)", output, re.IGNORECASE))
+        return (width, height, has_surround)
+
     def _run_handbrake(
         self,
         source: Path,
@@ -352,12 +375,23 @@ class DiscWatcher:
         base_pct: float = 0.0,
         span: float = 100.0,
     ) -> None:
+        preset = settings.handbrake_preset.strip()
+        if not preset or preset.lower() == "auto":
+            width, height, has_surround = self.probe_video_properties(source, title_num)
+            preset = self.choose_handbrake_preset(height)
+            audio_note = "5.1 surround" if has_surround else "stereo"
+            self.status.log(f"Auto-detected {width}x{height} ({audio_note}) -> preset '{preset}'")
+
+        free_gb = shutil.disk_usage(settings.media_dir).free / (1024 ** 3)
+        self.status.log(f"Free storage in media dir: {free_gb:.1f} GB")
+
         cmd = [
             "HandBrakeCLI",
             "-i", str(source),
             "-o", str(dest),
-            "-Z", settings.handbrake_preset,
+            "-Z", preset,
             "-q", str(settings.handbrake_quality_rf),
+            "--aencoder", "copy:ac3,copy:eac3,copy:dts,av_aac",
             "--all-subtitles",
             "--subtitle-burned=none",
         ]

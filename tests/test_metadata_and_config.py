@@ -3,6 +3,7 @@
 from pathlib import Path
 from app.config import Settings, load_settings, save_settings
 from app.metadata import clean_dvd_label, classify_dvd_titles, identify_dvd
+from app.ripper import DiscWatcher
 
 
 def test_clean_dvd_label_movie():
@@ -42,3 +43,11 @@ def test_settings_roundtrip(tmp_path: Path):
     assert loaded.handbrake_quality_rf == 18
     assert loaded.cloud_sync_enabled is True
     assert loaded.rclone_remote == "gdrive:Media"
+
+
+def test_choose_handbrake_preset():
+    assert DiscWatcher.choose_handbrake_preset(360) == "HQ 480p30 Surround"
+    assert DiscWatcher.choose_handbrake_preset(480) == "HQ 480p30 Surround"
+    assert DiscWatcher.choose_handbrake_preset(576) == "HQ 480p30 Surround"
+    assert DiscWatcher.choose_handbrake_preset(720) == "HQ 720p30 Surround"
+    assert DiscWatcher.choose_handbrake_preset(1080) == "HQ 1080p30 Surround"

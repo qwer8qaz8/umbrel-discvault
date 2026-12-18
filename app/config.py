@@ -19,7 +19,7 @@ class Settings(BaseModel):
     delete_staging_after_encode: bool = True
 
     dvd_format: str = "mp4"  # mp4 | mkv
-    handbrake_preset: str = "HQ 480p30 Surround"
+    handbrake_preset: str = "auto"
     handbrake_quality_rf: int = 20
     dvd_min_title_seconds: int = 600
 

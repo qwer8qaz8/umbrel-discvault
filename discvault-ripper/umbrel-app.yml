@@ -2,7 +2,8 @@ manifestVersion: 1
 id: discvault-ripper
 category: media
 name: DiscVault
-version: "0.1.0"
+version: "0.2.0"
+icon: https://raw.githubusercontent.com/qwer8qaz8/umbrel-discvault/main/discvault-ripper/icon.svg
 tagline: Automated DVD & CD ripper, metadata tagger, and HandBrake compressor
 description: >-
   DiscVault watches your optical drive and automatically detects inserted DVDs
