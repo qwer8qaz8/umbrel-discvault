@@ -10,6 +10,9 @@ services:
     image: ghcr.io/qwer8qaz8/discvault:latest
     restart: on-failure
     privileged: true
+    device_cgroup_rules:
+      - 'b 11:* rmw'
+      - 'c 21:* rmw'
     volumes:
       - /dev:/dev
       - ${APP_DATA_DIR}/data/config:/config

@@ -35,7 +35,9 @@ class RipStatus:
 
     def log(self, msg: str) -> None:
         ts = time.strftime("%H:%M:%S")
-        self.logs.append(f"[{ts}] {msg}")
+        line = f"[{ts}] {msg}"
+        self.logs.append(line)
+        print(line, flush=True)
 
     def to_dict(self) -> dict:
         return {
@@ -129,30 +131,39 @@ class DiscWatcher:
 
     def _probe_disc(self, device: str) -> tuple[Optional[str], Optional[str], dict]:
         """Return (disc_kind, signature, info) or (None, None, {}) if no disc."""
-        # 1. Check Audio CD via cd-discid
-        cd_res = run_cmd(["cd-discid", device], timeout=10)
-        if cd_res.returncode == 0 and cd_res.stdout.strip():
-            parts = cd_res.stdout.strip().split()
-            disc_id = parts[0]
-            track_count = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
-            return ("audio_cd", f"cd:{disc_id}", {"disc_id": disc_id, "track_count": track_count})
-
-        # 2. Check DVD via blkid + lsdvd
+        # 1. Check DVD / filesystem FIRST (Audio CDs have no UDF/ISO9660 filesystem,
+        #    whereas cd-discid can return 0 on a DVD TOC and misclassify it as an Audio CD).
         blkid_res = run_cmd(["blkid", "-o", "export", device], timeout=10)
         label = ""
         uuid = ""
+        fs_type = ""
         if blkid_res.returncode == 0:
             for line in blkid_res.stdout.splitlines():
                 if line.startswith("LABEL="):
                     label = line.split("=", 1)[1].strip()
                 elif line.startswith("UUID="):
                     uuid = line.split("=", 1)[1].strip()
+                elif line.startswith("TYPE="):
+                    fs_type = line.split("=", 1)[1].strip().lower()
 
         lsdvd_res = run_cmd(["lsdvd", "-Op", device], timeout=20)
         if lsdvd_res.returncode == 0 and lsdvd_res.stdout.strip():
             durations = self._parse_lsdvd_durations(lsdvd_res.stdout)
-            sig = f"dvd:{label}:{uuid}:{len(durations)}"
-            return ("dvd", sig, {"label": label, "durations": durations})
+            if durations:
+                sig = f"dvd:{label}:{uuid}:{len(durations)}"
+                return ("dvd", sig, {"label": label, "durations": durations})
+
+        # If blkid found a UDF/ISO9660 filesystem, don't treat it as an Audio CD
+        if fs_type in ("udf", "iso9660"):
+            return (None, None, {})
+
+        # 2. Check Audio CD via cd-discid
+        cd_res = run_cmd(["cd-discid", device], timeout=10)
+        if cd_res.returncode == 0 and cd_res.stdout.strip():
+            parts = cd_res.stdout.strip().split()
+            disc_id = parts[0]
+            track_count = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
+            return ("audio_cd", f"cd:{disc_id}", {"disc_id": disc_id, "track_count": track_count})
 
         return (None, None, {})
 
