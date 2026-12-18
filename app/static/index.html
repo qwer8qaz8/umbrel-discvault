@@ -3,172 +3,312 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DiscVault — Umbrel Auto-Ripper</title>
+  <title>DiscVault — Automated Media Ripper</title>
   <style>
     :root {
-      --bg: #0d1117;
-      --card: #161b22;
-      --border: #30363d;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --accent: #58a6ff;
-      --success: #3fb950;
-      --warn: #d29922;
-      --danger: #f85149;
+      --bg: #090d16;
+      --surface: #111827;
+      --surface-2: #1a2234;
+      --border: #263147;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --success: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #172554 0%, var(--bg) 45%);
       color: var(--text);
-      padding: 24px;
+      min-height: 100vh;
+      padding: 24px 20px 48px;
     }
-    .container { max-width: 980px; margin: 0 auto; display: grid; gap: 20px; }
-    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-    h1 { margin: 0; font-size: 1.5rem; }
-    .subtitle { color: var(--muted); font-size: 0.9rem; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
+    .container { max-width: 1120px; margin: 0 auto; display: grid; gap: 20px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;
+      padding-bottom: 12px; border-bottom: 1px solid var(--border);
     }
-    .card h2 { margin: 0 0 14px 0; font-size: 1.1rem; }
-    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-    .badge {
-      padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
-      background: #21262d; color: var(--accent); text-transform: uppercase;
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .disc-icon {
+      width: 44px; height: 44px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center; position: relative;
+      box-shadow: 0 8px 24px rgba(56, 189, 248, 0.25);
     }
-    .badge.ripping, .badge.encoding { color: var(--warn); }
-    .badge.completed { color: var(--success); }
-    .badge.error { color: var(--danger); }
+    .disc-icon::after {
+      content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--bg);
+      border: 3px solid rgba(255,255,255,0.6);
+    }
+    .disc-icon.spinning { animation: spin 1.6s linear infinite; border-radius: 50%; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    h1 { margin: 0; font-size: 1.45rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
     button {
-      background: var(--accent); color: #0d1117; border: none; border-radius: 8px;
-      padding: 8px 14px; font-weight: 600; cursor: pointer;
+      background: linear-gradient(135deg, var(--accent), #0ea5e9);
+      color: #08101e; border: none; border-radius: 10px;
+      padding: 9px 16px; font-weight: 600; font-size: 0.88rem; cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease;
     }
-    button.secondary { background: #21262d; color: var(--text); border: 1px solid var(--border); }
-    button:hover { opacity: 0.9; }
+    button:hover { opacity: 0.92; transform: translateY(-1px); }
+    button.secondary {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    }
+    .card {
+      background: rgba(17, 24, 39, 0.88);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+    .hero-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 11px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+      letter-spacing: 0.04em; text-transform: uppercase;
+      background: var(--surface-2); color: var(--accent); border: 1px solid var(--border);
+    }
+    .badge.ripping, .badge.encoding, .badge.detecting { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); }
+    .badge.completed { color: var(--success); border-color: rgba(52, 211, 153, 0.35); }
+    .badge.error { color: var(--danger); border-color: rgba(248, 113, 113, 0.35); }
+    .badge.ok { color: var(--success); }
     .progress-wrap {
-      width: 100%; height: 10px; background: #21262d; border-radius: 999px; overflow: hidden; margin: 12px 0;
+      width: 100%; height: 10px; background: var(--surface-2); border-radius: 999px;
+      overflow: hidden; margin: 16px 0 10px; border: 1px solid var(--border);
     }
-    .progress-bar { height: 100%; background: var(--accent); width: 0%; transition: width 0.3s ease; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+    .progress-bar {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.35s ease;
+    }
+    .telemetry-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px; margin-top: 16px;
+    }
+    .stat {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+    }
+    .stat-label { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-val { font-size: 0.98rem; font-weight: 600; margin-top: 4px; color: var(--text); }
+    .main-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 20px; }
+    @media (max-width: 860px) { .main-grid { grid-template-columns: 1fr; } }
+    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; }
+    .card-header h2 { margin: 0; font-size: 1.05rem; }
+    .tabs { display: flex; gap: 6px; }
+    .tab {
+      background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+      padding: 5px 11px; border-radius: 8px; font-size: 0.8rem; cursor: pointer;
+    }
+    .tab.active { color: var(--text); border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
+    .lib-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; max-height: 300px; overflow-y: auto; }
+    .lib-item {
+      display: flex; justify-content: space-between; align-items: center;
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+      font-size: 0.88rem;
+    }
+    .lib-tag { font-size: 0.72rem; color: var(--accent); background: rgba(56, 189, 248, 0.12); padding: 2px 8px; border-radius: 999px; margin-right: 8px; }
+    .toggle-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 0.9rem;
+    }
+    .toggle-row:last-of-type { border-bottom: none; }
+    label.field-label { display: block; font-size: 0.8rem; color: var(--muted); margin: 10px 0 4px; }
     input[type="text"], input[type="number"], input[type="password"], select {
-      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
-      background: #0d1117; color: var(--text); margin-bottom: 10px;
+      width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 0.88rem;
     }
-    .checkbox-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 0.9rem; }
+    details.advanced {
+      margin-top: 14px; background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px 14px;
+    }
+    details.advanced summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; color: var(--accent); }
     pre.logs {
-      background: #0d1117; border: 1px solid var(--border); border-radius: 8px;
-      padding: 12px; max-height: 220px; overflow-y: auto; font-size: 0.8rem; color: #c9d1d9; margin: 0;
+      background: #060911; border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; max-height: 210px; overflow-y: auto; font-size: 0.79rem;
+      line-height: 1.45; color: #cbd5e1; margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
-    ul.lib-list { list-style: none; padding: 0; margin: 0; font-size: 0.9rem; }
-    ul.lib-list li { padding: 6px 0; border-bottom: 1px solid #21262d; display: flex; justify-content: space-between; }
     .muted { color: var(--muted); }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <div>
-        <h1>DiscVault</h1>
-        <div class="subtitle">Automated DVD &amp; Audio CD Ripper, Metadata Tagger &amp; HandBrake Compressor</div>
+      <div class="brand">
+        <div id="discSpinner" class="disc-icon"></div>
+        <div>
+          <h1>DiscVault</h1>
+          <div class="subtitle">Auto-Ripping &bull; Multi-Source Metadata &bull; Adaptive HandBrake Compression</div>
+        </div>
       </div>
-      <div class="row">
+      <div class="actions">
         <button onclick="triggerScan()">Scan / Rip Now</button>
         <button class="secondary" onclick="ejectDisc()">Eject Disc</button>
+        <button class="secondary" onclick="debugDrive()">Inspect Drive</button>
       </div>
     </header>
 
-    <div class="card">
-      <div class="row" style="justify-content: space-between;">
-        <div class="row">
+    <section class="card">
+      <div class="hero-top">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <span id="stateBadge" class="badge">idle</span>
-          <strong id="discTitle">Waiting for disc...</strong>
+          <strong id="discTitle" style="font-size:1.1rem;">Waiting for disc...</strong>
         </div>
-        <span id="driveInfo" class="muted">Drive: checking...</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <span id="driveBadge" class="badge">Drive: checking</span>
+          <span id="storageBadge" class="badge">SSD: -- GB free</span>
+        </div>
       </div>
+
       <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
-      <div class="row" style="justify-content: space-between; font-size: 0.9rem;">
+      <div style="display:flex;justify-content:space-between;font-size:0.88rem;">
         <span id="currentTask" class="muted">Idle</span>
-        <span id="progressPct">0%</span>
-      </div>
-    </div>
-
-    <div class="grid-2">
-      <div class="card">
-        <h2>Library</h2>
-        <div id="libraryContent" class="muted">Loading...</div>
+        <strong id="progressPct">0%</strong>
       </div>
 
-      <div class="card">
-        <h2>Settings</h2>
+      <div class="telemetry-grid">
+        <div class="stat"><div class="stat-label">Disc Type</div><div id="statType" class="stat-val">--</div></div>
+        <div class="stat"><div class="stat-label">Metadata Source</div><div id="statMeta" class="stat-val">--</div></div>
+        <div class="stat"><div class="stat-label">Source Video</div><div id="statRes" class="stat-val">Auto</div></div>
+        <div class="stat"><div class="stat-label">Audio Track</div><div id="statAudio" class="stat-val">Auto</div></div>
+        <div class="stat"><div class="stat-label">Active Preset</div><div id="statPreset" class="stat-val">Auto</div></div>
+      </div>
+    </section>
+
+    <div class="main-grid">
+      <section class="card">
+        <div class="card-header">
+          <h2>Media Library</h2>
+          <div class="tabs">
+            <button class="tab active" onclick="setLibTab('all', this)">All</button>
+            <button class="tab" onclick="setLibTab('Movies', this)">Movies</button>
+            <button class="tab" onclick="setLibTab('TV', this)">TV</button>
+            <button class="tab" onclick="setLibTab('Music', this)">Music</button>
+          </div>
+        </div>
+        <ul id="libraryList" class="lib-list">
+          <li class="lib-item muted">Loading library...</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Automation &amp; Settings</h2>
+          <span class="badge ok">Auto Mode</span>
+        </div>
         <form id="settingsForm" onsubmit="saveSettings(event)">
-          <div class="checkbox-row"><input type="checkbox" id="auto_rip" /> Auto-rip on disc insert</div>
-          <div class="checkbox-row"><input type="checkbox" id="eject_after_rip" /> Eject disc when finished</div>
-          <div class="checkbox-row"><input type="checkbox" id="delete_staging_after_encode" /> Delete raw staging rips after compression</div>
+          <div class="toggle-row"><span>Auto-rip on disc insert</span><input type="checkbox" id="auto_rip" /></div>
+          <div class="toggle-row"><span>Auto-eject when finished</span><input type="checkbox" id="eject_after_rip" /></div>
+          <div class="toggle-row"><span>Delete raw staging rips after encode</span><input type="checkbox" id="delete_staging_after_encode" /></div>
 
-          <label>DVD Output Format</label>
-          <select id="dvd_format"><option value="mp4">MP4 (Smaller, Universal)</option><option value="mkv">MKV</option></select>
+          <label class="field-label">TMDb API Key (Optional &mdash; enhances Movie/TV lookup alongside iTunes &amp; TVMaze)</label>
+          <input type="password" id="tmdb_api_key" placeholder="Optional v3 API key" />
 
-          <label>HandBrake Preset ("auto" detects resolution &amp; surround audio)</label>
-          <input type="text" id="handbrake_preset" placeholder="auto" />
+          <details class="advanced">
+            <summary>Advanced / Manual Overrides</summary>
+            <label class="field-label">HandBrake Mode</label>
+            <select id="handbrake_preset">
+              <option value="auto">Auto (Detect Resolution &amp; 5.1 Surround)</option>
+              <option value="HQ 480p30 Surround">Manual: HQ 480p30 Surround (DVD)</option>
+              <option value="HQ 720p30 Surround">Manual: HQ 720p30 Surround</option>
+              <option value="HQ 1080p30 Surround">Manual: HQ 1080p30 Surround</option>
+              <option value="Super HQ 1080p30 Surround">Manual: Super HQ 1080p30 Surround</option>
+            </select>
 
-          <label>HandBrake Quality (RF: lower = higher quality, 18-22 recommended)</label>
-          <input type="number" id="handbrake_quality_rf" min="10" max="35" />
+            <label class="field-label">Quality RF (<span id="rfVal">20</span> &mdash; lower = higher quality)</label>
+            <input type="number" id="handbrake_quality_rf" min="14" max="30" oninput="document.getElementById('rfVal').textContent=this.value" />
 
-          <label>Audio CD Format</label>
-          <select id="cd_format"><option value="flac">FLAC (Lossless)</option><option value="mp3">MP3 (320kbps V0)</option></select>
+            <label class="field-label">DVD Container Format</label>
+            <select id="dvd_format"><option value="mp4">MP4 (Universal)</option><option value="mkv">MKV</option></select>
 
-          <label>TMDb API Key (Optional, for Movie/TV lookup)</label>
-          <input type="password" id="tmdb_api_key" placeholder="Optional free API key" />
+            <label class="field-label">Audio CD Format</label>
+            <select id="cd_format"><option value="flac">FLAC (Lossless)</option><option value="mp3">MP3 (V0)</option></select>
 
-          <div class="checkbox-row"><input type="checkbox" id="cloud_sync_enabled" /> Enable Cloud Sync (rclone)</div>
-          <label>rclone Remote Path (e.g. gdrive:DiscVault)</label>
-          <input type="text" id="rclone_remote" placeholder="gdrive:DiscVault" />
+            <div class="toggle-row" style="margin-top:8px;"><span>Cloud Sync (rclone)</span><input type="checkbox" id="cloud_sync_enabled" /></div>
+            <label class="field-label">rclone Remote Path</label>
+            <input type="text" id="rclone_remote" placeholder="gdrive:DiscVault" />
+          </details>
 
-          <button type="submit">Save Settings</button>
-          <span id="saveMsg" class="muted" style="margin-left: 10px;"></span>
+          <div style="margin-top:14px;display:flex;align-items:center;gap:12px;">
+            <button type="submit">Save Settings</button>
+            <span id="saveMsg" class="muted" style="font-size:0.85rem;"></span>
+          </div>
         </form>
-      </div>
+      </section>
     </div>
 
-    <div class="card">
-      <h2>Activity Log</h2>
+    <section class="card">
+      <div class="card-header">
+        <h2>Activity &amp; Diagnostics Log</h2>
+      </div>
       <pre id="logs" class="logs">Waiting for logs...</pre>
-    </div>
+    </section>
   </div>
 
   <script>
+    let currentTab = 'all';
+    let lastLib = {};
+
     async function fetchStatus() {
       const res = await fetch('/api/status');
       const s = await res.json();
       const badge = document.getElementById('stateBadge');
       badge.textContent = s.state;
       badge.className = 'badge ' + s.state;
-      document.getElementById('discTitle').textContent = s.disc_title || 'No disc active';
+
+      const spinner = document.getElementById('discSpinner');
+      spinner.className = 'disc-icon' + (['detecting','ripping','encoding','syncing'].includes(s.state) ? ' spinning' : '');
+
+      document.getElementById('discTitle').textContent = s.disc_title || 'Waiting for disc...';
       document.getElementById('currentTask').textContent = s.current_task;
       document.getElementById('progressPct').textContent = s.progress_percent + '%';
       document.getElementById('progressBar').style.width = s.progress_percent + '%';
-      document.getElementById('driveInfo').textContent = s.device_present ? 'Optical drive detected' : 'No drive at /dev/sr0';
+
+      const drv = document.getElementById('driveBadge');
+      drv.textContent = s.device_present ? 'Drive: Connected' : 'Drive: Not Detected';
+      drv.className = 'badge ' + (s.device_present ? 'ok' : 'error');
+
+      document.getElementById('storageBadge').textContent = s.free_gb ? `SSD: ${s.free_gb} GB free` : 'SSD: --';
+      document.getElementById('statType').textContent = s.disc_type || '--';
+      document.getElementById('statMeta').textContent = s.metadata_source || '--';
+      document.getElementById('statRes').textContent = s.source_resolution || 'Auto';
+      document.getElementById('statAudio').textContent = s.source_audio || 'Auto';
+      document.getElementById('statPreset').textContent = s.active_preset || 'Auto';
+
       document.getElementById('logs').textContent = (s.logs || []).join('\n') || 'No logs yet.';
+    }
+
+    function setLibTab(tab, btn) {
+      currentTab = tab;
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderLibrary();
+    }
+
+    function renderLibrary() {
+      const list = document.getElementById('libraryList');
+      const items = [];
+      for (const [cat, arr] of Object.entries(lastLib)) {
+        if (currentTab !== 'all' && currentTab !== cat) continue;
+        for (const item of arr) items.push({ cat, ...item });
+      }
+      if (!items.length) {
+        list.innerHTML = '<li class="lib-item muted">No ripped media in this category yet.</li>';
+        return;
+      }
+      list.innerHTML = items.map(i =>
+        `<li class="lib-item"><span><span class="lib-tag">${i.cat}</span>${i.name}</span><span class="muted">${i.size_mb} MB</span></li>`
+      ).join('');
     }
 
     async function fetchLibrary() {
       const res = await fetch('/api/library');
-      const lib = await res.json();
-      let html = '';
-      for (const [cat, items] of Object.entries(lib)) {
-        html += `<div style="margin-bottom:12px;"><strong>${cat} (${items.length})</strong><ul class="lib-list">`;
-        if (!items.length) html += '<li class="muted">None yet</li>';
-        for (const item of items) {
-          html += `<li><span>${item.name}</span><span class="muted">${item.size_mb} MB</span></li>`;
-        }
-        html += '</ul></div>';
-      }
-      document.getElementById('libraryContent').innerHTML = html;
+      lastLib = await res.json();
+      renderLibrary();
     }
 
     async function loadSettings() {
@@ -178,8 +318,10 @@
         document.getElementById(key).checked = !!cfg[key];
       }
       for (const key of ['dvd_format', 'handbrake_preset', 'handbrake_quality_rf', 'cd_format', 'tmdb_api_key', 'rclone_remote']) {
-        document.getElementById(key).value = cfg[key] ?? '';
+        const el = document.getElementById(key);
+        if (el) el.value = cfg[key] ?? '';
       }
+      document.getElementById('rfVal').textContent = cfg.handbrake_quality_rf ?? 20;
     }
 
     async function saveSettings(e) {
@@ -203,6 +345,11 @@
 
     async function triggerScan() { await fetch('/api/scan', { method: 'POST' }); fetchStatus(); }
     async function ejectDisc() { await fetch('/api/eject', { method: 'POST' }); fetchStatus(); }
+    async function debugDrive() {
+      const res = await fetch('/api/debug-drive');
+      const d = await res.json();
+      document.getElementById('logs').textContent += `\n[DRIVE DEBUG] dev=${d.resolved_device} sr=${JSON.stringify(d.sr_devices)} blkid_rc=${d.blkid_rc} (${d.blkid_out || d.blkid_err}) lsdvd_rc=${d.lsdvd_rc} (${d.lsdvd_err || 'ok'})`;
+    }
 
     loadSettings();
     fetchStatus();

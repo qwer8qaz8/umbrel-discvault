@@ -125,6 +125,53 @@ def identify_dvd(
         except Exception:
             pass
 
+    # Fallback 2: TVMaze (free, no API key) for TV series
+    if kind == "tv" and query and query != "Unknown DVD":
+        try:
+            resp = httpx.get(
+                "https://api.tvmaze.com/singlesearch/shows",
+                params={"q": query},
+                timeout=6.0,
+            )
+            if resp.status_code == 200:
+                show = resp.json()
+                premiered = show.get("premiered") or ""
+                return DiscMetadata(
+                    kind="tv",
+                    title=show.get("name") or query,
+                    year=premiered[:4] if len(premiered) >= 4 else year,
+                    season=season or 1,
+                    source="tvmaze",
+                )
+        except Exception:
+            pass
+
+    # Fallback 3: iTunes Search API (free, no API key) for Movies & TV
+    if query and query != "Unknown DVD":
+        try:
+            media_type = "tvShow" if kind == "tv" else "movie"
+            resp = httpx.get(
+                "https://itunes.apple.com/search",
+                params={"term": query, "media": media_type, "limit": 3},
+                timeout=6.0,
+            )
+            if resp.status_code == 200:
+                results = resp.json().get("results") or []
+                if results:
+                    top = results[0]
+                    title = top.get("collectionName") or top.get("trackName") or query
+                    rel_date = top.get("releaseDate") or ""
+                    resolved_year = rel_date[:4] if len(rel_date) >= 4 else year
+                    return DiscMetadata(
+                        kind=kind,
+                        title=title,
+                        year=resolved_year,
+                        season=season or (1 if kind == "tv" else None),
+                        source="itunes",
+                    )
+        except Exception:
+            pass
+
     return DiscMetadata(
         kind=kind,
         title=query,
@@ -134,8 +181,69 @@ def identify_dvd(
     )
 
 
+def _lookup_gnudb_cd(disc_id: str, track_count: int) -> Optional[DiscMetadata]:
+    """Fallback CDDB lookup on gnudb.org when MusicBrainz has no match."""
+    if not disc_id:
+        return None
+    try:
+        query_url = f"https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+query+{disc_id}+{track_count}&hello=discvault+umbrel.local+DiscVault+0.3&proto=6"
+        resp = httpx.get(query_url, timeout=8.0)
+        if resp.status_code != 200:
+            return None
+        lines = [l.strip() for l in resp.text.splitlines() if l.strip()]
+        if not lines:
+            return None
+        category = None
+        matched_id = disc_id
+        for line in lines:
+            parts = line.split(" ", 3)
+            if line.startswith("200 ") and len(parts) >= 3:
+                category, matched_id = parts[1], parts[2]
+                break
+            if len(parts) >= 2 and parts[0] in ("rock", "pop", "jazz", "classical", "soundtrack", "misc", "folk", "country", "blues", "data"):
+                category, matched_id = parts[0], parts[1]
+                break
+        if not category:
+            return None
+
+        read_url = f"https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+read+{category}+{matched_id}&hello=discvault+umbrel.local+DiscVault+0.3&proto=6"
+        read_resp = httpx.get(read_url, timeout=8.0)
+        if read_resp.status_code != 200:
+            return None
+        dtitle = ""
+        dyear = None
+        tracks: list[TrackMeta] = []
+        for raw in read_resp.text.splitlines():
+            if raw.startswith("DTITLE="):
+                dtitle += raw.split("=", 1)[1]
+            elif raw.startswith("DYEAR="):
+                y = raw.split("=", 1)[1].strip()
+                if len(y) == 4 and y.isdigit():
+                    dyear = y
+            elif raw.startswith("TTITLE"):
+                k, v = raw.split("=", 1)
+                idx = int(k.replace("TTITLE", "")) + 1
+                tracks.append(TrackMeta(number=idx, title=v.strip()))
+        if "/" in dtitle:
+            artist, album = [p.strip() for p in dtitle.split("/", 1)]
+        else:
+            artist, album = "Unknown Artist", dtitle.strip() or "Unknown Album"
+        if tracks or dtitle:
+            return DiscMetadata(
+                kind="audio_cd",
+                title=album,
+                artist=artist,
+                year=dyear,
+                tracks=tracks or [TrackMeta(number=i, title=f"Track {i:02d}") for i in range(1, track_count + 1)],
+                source="gnudb",
+            )
+    except Exception:
+        pass
+    return None
+
+
 def identify_audio_cd(disc_id: str, track_count: int) -> DiscMetadata:
-    """Look up an audio CD on MusicBrainz by DiscID."""
+    """Look up an audio CD across MusicBrainz -> GnuDB (CDDB) -> fallback."""
     if disc_id:
         try:
             result = musicbrainzngs.get_releases_by_discid(
@@ -172,6 +280,10 @@ def identify_audio_cd(disc_id: str, track_count: int) -> DiscMetadata:
                 )
         except Exception:
             pass
+
+        gnudb_meta = _lookup_gnudb_cd(disc_id, track_count)
+        if gnudb_meta:
+            return gnudb_meta
 
     return DiscMetadata(
         kind="audio_cd",

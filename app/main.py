@@ -86,11 +86,37 @@ def get_library() -> dict:
     return categories
 
 
+@app.get("/api/debug-drive")
+def debug_drive() -> dict:
+    from app.ripper import run_cmd
+    settings = load_settings()
+    dev = watcher._resolve_device(settings.device) or settings.device
+    devs = [str(p) for p in sorted(Path("/dev").glob("sr*"))]
+    blkid = run_cmd(["blkid", "-o", "export", dev], timeout=10)
+    lsdvd = run_cmd(["lsdvd", "-Op", dev], timeout=15)
+    cddb = run_cmd(["cd-discid", dev], timeout=10)
+    return {
+        "configured_device": settings.device,
+        "resolved_device": dev,
+        "sr_devices": devs,
+        "blkid_rc": blkid.returncode,
+        "blkid_out": blkid.stdout.strip(),
+        "blkid_err": blkid.stderr.strip(),
+        "lsdvd_rc": lsdvd.returncode,
+        "lsdvd_err": lsdvd.stderr.strip(),
+        "lsdvd_out_head": lsdvd.stdout[:400],
+        "cd_discid_rc": cddb.returncode,
+        "cd_discid_out": cddb.stdout.strip(),
+        "cd_discid_err": cddb.stderr.strip(),
+    }
+
+
 MCP_TOOLS = [
     {"name": "discvault_status", "description": "Get live ripper status, drive presence, and logs.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_scan", "description": "Trigger an immediate optical drive scan and rip.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_eject", "description": "Eject the optical disc drive.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_library", "description": "List ripped Movies, TV, and Music.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_debug_drive", "description": "Inspect optical drive devices, blkid, lsdvd, and cd-discid.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_get_settings", "description": "Read DiscVault settings.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_update_settings", "description": "Update DiscVault settings fields.", "inputSchema": {"type": "object", "properties": {"settings": {"type": "object"}}}},
 ]
@@ -123,6 +149,8 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
             payload = eject_disc()
         elif name == "discvault_library":
             payload = get_library()
+        elif name == "discvault_debug_drive":
+            payload = debug_drive()
         elif name == "discvault_get_settings":
             payload = get_settings().model_dump()
         elif name == "discvault_update_settings":

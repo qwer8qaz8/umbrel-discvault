@@ -31,6 +31,10 @@ class RipStatus:
     last_error: Optional[str] = None
     device_present: bool = False
     makemkv_available: bool = False
+    metadata_source: Optional[str] = None
+    source_resolution: Optional[str] = None
+    source_audio: Optional[str] = None
+    active_preset: Optional[str] = None
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=150))
 
     def log(self, msg: str) -> None:
@@ -40,6 +44,14 @@ class RipStatus:
         print(line, flush=True)
 
     def to_dict(self) -> dict:
+        free_gb = 0.0
+        total_gb = 0.0
+        try:
+            usage = shutil.disk_usage(load_settings().media_dir)
+            free_gb = round(usage.free / (1024 ** 3), 1)
+            total_gb = round(usage.total / (1024 ** 3), 1)
+        except Exception:
+            pass
         return {
             "state": self.state,
             "disc_type": self.disc_type,
@@ -50,6 +62,12 @@ class RipStatus:
             "last_error": self.last_error,
             "device_present": self.device_present,
             "makemkv_available": self.makemkv_available,
+            "metadata_source": self.metadata_source,
+            "source_resolution": self.source_resolution,
+            "source_audio": self.source_audio,
+            "active_preset": self.active_preset,
+            "free_gb": free_gb,
+            "total_gb": total_gb,
             "logs": list(self.logs),
         }
 
@@ -302,6 +320,7 @@ class DiscWatcher:
             out_dir = Path(settings.media_dir) / "Movies" / meta.folder_name
             rel_sync = f"Movies/{meta.folder_name}"
         out_dir.mkdir(parents=True, exist_ok=True)
+        self.status.metadata_source = meta.source
 
         ext = "mp4" if settings.dvd_format == "mp4" else "mkv"
         total = len(selected)
@@ -390,8 +409,13 @@ class DiscWatcher:
         if not preset or preset.lower() == "auto":
             width, height, has_surround = self.probe_video_properties(source, title_num)
             preset = self.choose_handbrake_preset(height)
-            audio_note = "5.1 surround" if has_surround else "stereo"
+            audio_note = "5.1 Surround" if has_surround else "Stereo"
+            self.status.source_resolution = f"{width}x{height}"
+            self.status.source_audio = audio_note
+            self.status.active_preset = preset
             self.status.log(f"Auto-detected {width}x{height} ({audio_note}) -> preset '{preset}'")
+        else:
+            self.status.active_preset = preset
 
         free_gb = shutil.disk_usage(settings.media_dir).free / (1024 ** 3)
         self.status.log(f"Free storage in media dir: {free_gb:.1f} GB")
