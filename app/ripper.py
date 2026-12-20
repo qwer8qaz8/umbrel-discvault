@@ -95,6 +95,26 @@ class DiscWatcher:
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._last_signature: Optional[str] = None
+        self._override_meta: Optional[DiscMetadata] = None
+
+    def override_active_title(self, query: str) -> dict:
+        """Override the title of the currently ripping/encoding disc."""
+        query = query.strip()
+        if not query:
+            return {"ok": False, "error": "Title cannot be empty."}
+        settings = load_settings()
+        is_tv = self.status.disc_type == "tv"
+        meta = identify_dvd(
+            query,
+            [1800, 1800, 1800] if is_tv else [7200],
+            tmdb_api_key=settings.tmdb_api_key,
+        )
+        with self._lock:
+            self._override_meta = meta
+        self.status.disc_title = meta.folder_name
+        self.status.metadata_source = meta.source
+        self.status.log(f"Live title override set -> '{meta.folder_name}' ({meta.source})")
+        return {"ok": True, "title": meta.folder_name, "source": meta.source}
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -226,6 +246,8 @@ class DiscWatcher:
             return
 
         self._last_signature = signature
+        with self._lock:
+            self._override_meta = None
         self.status.last_error = None
         self.status.state = "detecting"
         self.status.progress_percent = 0.0
@@ -391,8 +413,37 @@ class DiscWatcher:
                     span=100.0 / total,
                 )
 
+        with self._lock:
+            override = self._override_meta
+            self._override_meta = None
+
+        final_label = meta.folder_name
+        if override is not None:
+            new_out_dir = (
+                Path(settings.media_dir) / "TV" / override.safe_title / f"Season {override.season or 1:02d}"
+                if override.kind == "tv"
+                else Path(settings.media_dir) / "Movies" / override.folder_name
+            )
+            rel_sync = (
+                f"TV/{override.safe_title}/Season {override.season or 1:02d}"
+                if override.kind == "tv"
+                else f"Movies/{override.folder_name}"
+            )
+            if new_out_dir != out_dir and out_dir.exists():
+                new_out_dir.parent.mkdir(parents=True, exist_ok=True)
+                if override.kind == "movie":
+                    for f in out_dir.iterdir():
+                        if f.is_file() and f.suffix.lower() in (".mp4", ".mkv", ".m4v"):
+                            f.rename(out_dir / f"{override.folder_name}{f.suffix}")
+                            break
+                out_dir.rename(new_out_dir)
+                out_dir = new_out_dir
+            final_label = override.folder_name
+            self.status.disc_title = final_label
+            self.status.log(f"Applied live title override -> '{final_label}'")
+
         self._maybe_cloud_sync(settings, out_dir, rel_sync)
-        self._finish_job(settings, meta.folder_name)
+        self._finish_job(settings, final_label)
 
     @staticmethod
     def choose_handbrake_preset(height: int) -> str:

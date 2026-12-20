@@ -51,6 +51,12 @@ def eject_disc() -> dict:
     return {"ok": ok}
 
 
+@app.post("/api/override-title")
+async def override_title(request: Request) -> dict:
+    body = await request.json()
+    return watcher.override_active_title(str(body.get("query", "")))
+
+
 @app.get("/api/settings")
 def get_settings() -> Settings:
     return load_settings()
@@ -180,6 +186,7 @@ MCP_TOOLS = [
     {"name": "discvault_eject", "description": "Eject the optical disc drive.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_library", "description": "List ripped Movies, TV, and Music.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_reidentify", "description": "Re-identify and rename an existing Movies/TV folder in place (zero extra storage).", "inputSchema": {"type": "object", "properties": {"category": {"type": "string"}, "name": {"type": "string"}, "query": {"type": "string"}}}},
+    {"name": "discvault_override_title", "description": "Override the title of the currently ripping/encoding disc.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}}},
     {"name": "discvault_debug_drive", "description": "Inspect optical drive devices, blkid, lsdvd, and cd-discid.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_test_discord", "description": "Send a test notification to the configured Discord webhook.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_get_settings", "description": "Read DiscVault settings.", "inputSchema": {"type": "object", "properties": {}}},
@@ -216,6 +223,8 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
             payload = get_library()
         elif name == "discvault_reidentify":
             payload = await reidentify_item(request)
+        elif name == "discvault_override_title":
+            payload = watcher.override_active_title(str(args.get("query", "")))
         elif name == "discvault_debug_drive":
             payload = debug_drive()
         elif name == "discvault_test_discord":

@@ -157,6 +157,7 @@
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <span id="stateBadge" class="badge">idle</span>
           <strong id="discTitle" style="font-size:1.1rem;">Waiting for disc...</strong>
+          <button id="editTitleBtn" class="tab" style="display:none;" onclick="overrideActiveTitle()">Edit Title</button>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <span id="driveBadge" class="badge">Drive: checking</span>
@@ -268,6 +269,7 @@
       spinner.className = 'disc-icon' + (['detecting','ripping','encoding','syncing'].includes(s.state) ? ' spinning' : '');
 
       document.getElementById('discTitle').textContent = s.disc_title || 'Waiting for disc...';
+      document.getElementById('editTitleBtn').style.display = ['detecting','ripping','encoding'].includes(s.state) ? 'inline-block' : 'none';
       document.getElementById('currentTask').textContent = s.current_task;
       document.getElementById('progressPct').textContent = s.progress_percent + '%';
       document.getElementById('progressBar').style.width = s.progress_percent + '%';
@@ -348,6 +350,20 @@
       });
       document.getElementById('saveMsg').textContent = 'Saved!';
       setTimeout(() => document.getElementById('saveMsg').textContent = '', 2000);
+    }
+
+    async function overrideActiveTitle() {
+      const cur = document.getElementById('discTitle').textContent;
+      const q = prompt('Enter movie or show title for this active rip:', cur === 'Unknown DVD' ? '' : cur);
+      if (!q) return;
+      const res = await fetch('/api/override-title', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q }),
+      });
+      const d = await res.json();
+      if (!d.ok) alert(d.error || 'Override failed');
+      fetchStatus();
     }
 
     async function reidentifyItem(category, name) {
