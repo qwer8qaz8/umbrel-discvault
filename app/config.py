@@ -18,7 +18,7 @@ class Settings(BaseModel):
     eject_after_rip: bool = True
     delete_staging_after_encode: bool = True
 
-    dvd_format: str = "mp4"  # mp4 | mkv
+    dvd_format: str = "mkv"  # mkv (best for Jellyfin subtitles) | mp4
     handbrake_preset: str = "auto"
     handbrake_quality_rf: int = 20
     dvd_min_title_seconds: int = 600

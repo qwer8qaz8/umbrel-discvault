@@ -226,7 +226,7 @@
             <input type="number" id="handbrake_quality_rf" min="14" max="30" oninput="document.getElementById('rfVal').textContent=this.value" />
 
             <label class="field-label">DVD Container Format</label>
-            <select id="dvd_format"><option value="mp4">MP4 (Universal)</option><option value="mkv">MKV</option></select>
+            <select id="dvd_format"><option value="mkv">MKV (Best for Jellyfin subtitles &amp; 5.1)</option><option value="mp4">MP4 (Universal)</option></select>
 
             <label class="field-label">Audio CD Format</label>
             <select id="cd_format"><option value="flac">FLAC (Lossless)</option><option value="mp3">MP3 (V0)</option></select>
@@ -304,9 +304,12 @@
         list.innerHTML = '<li class="lib-item muted">No ripped media in this category yet.</li>';
         return;
       }
-      list.innerHTML = items.map(i =>
-        `<li class="lib-item"><span><span class="lib-tag">${i.cat}</span>${i.name}</span><span class="muted">${i.size_mb} MB</span></li>`
-      ).join('');
+      list.innerHTML = items.map(i => {
+        const reidBtn = (i.cat === 'Movies' || i.cat === 'TV')
+          ? `<button class="tab" style="margin-left:8px;padding:3px 8px;font-size:0.74rem;" onclick="reidentifyItem('${i.cat}', ${JSON.stringify(i.name).replace(/"/g, '&quot;')})">Re-Identify</button>`
+          : '';
+        return `<li class="lib-item"><span><span class="lib-tag">${i.cat}</span>${i.name}</span><span><span class="muted">${i.size_mb} MB</span>${reidBtn}</span></li>`;
+      }).join('');
     }
 
     async function fetchLibrary() {
@@ -345,6 +348,20 @@
       });
       document.getElementById('saveMsg').textContent = 'Saved!';
       setTimeout(() => document.getElementById('saveMsg').textContent = '', 2000);
+    }
+
+    async function reidentifyItem(category, name) {
+      const q = prompt(`Enter title to search for "${name}" (leave as-is to auto-lookup):`, name);
+      if (q === null) return;
+      const res = await fetch('/api/library/reidentify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category, name, query: q }),
+      });
+      const d = await res.json();
+      if (!d.ok) alert(d.error || 'Re-identify failed');
+      fetchLibrary();
+      fetchStatus();
     }
 
     async function triggerScan() { await fetch('/api/scan', { method: 'POST' }); fetchStatus(); }

@@ -19,6 +19,13 @@ def test_clean_dvd_label_tv_series():
     assert season == 2
 
 
+def test_clean_dvd_label_hp_shorthand():
+    query, year, season = clean_dvd_label("HP7_DEATHLY_HALLOWS_PART_1")
+    assert query == "Deathly Hallows Part 1"
+    assert year is None
+    assert season is None
+
+
 def test_classify_dvd_titles():
     # Single 2-hour movie + short trailers
     assert classify_dvd_titles([7200, 120, 90]) == "movie"

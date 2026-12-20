@@ -65,8 +65,9 @@ def clean_dvd_label(raw_label: str) -> tuple[str, Optional[str], Optional[int]]:
         season = int(season_match.group(1))
         text = text[:season_match.start()] + " " + text[season_match.end():]
 
-    # Remove trailing disc indicators like D1, DISC 1
+    # Remove trailing disc indicators like D1, DISC 1, and shorthand prefixes like HP7
     text = re.sub(r"\bD(?:ISC)?\s*\d+\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bHP\s*\d+\b", "", text, flags=re.IGNORECASE)
     if year:
         text = text.replace(year, "")
 

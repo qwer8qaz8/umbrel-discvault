@@ -80,6 +80,8 @@ def run_cmd(cmd: list[str], cwd: Optional[Path] = None, timeout: Optional[int] =
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
     )
 
@@ -170,6 +172,10 @@ class DiscWatcher:
             lsdvd_res = run_cmd(["lsdvd", "-Op", device], timeout=25)
             if lsdvd_res.returncode == 0 and lsdvd_res.stdout.strip():
                 durations = self._parse_lsdvd_durations(lsdvd_res.stdout)
+                if not label:
+                    m_title = re.search(r"['\"]?title['\"]?\s*=>\s*'([^']+)'", lsdvd_res.stdout)
+                    if m_title and m_title.group(1).strip() and m_title.group(1).strip().lower() != "unknown":
+                        label = m_title.group(1).strip()
                 if durations:
                     sig = f"dvd:{label}:{uuid}:{len(durations)}"
                     return ("dvd", sig, {"label": label, "durations": durations})
@@ -456,6 +462,8 @@ class DiscWatcher:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
         )
         assert proc.stdout is not None

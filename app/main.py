@@ -113,6 +113,42 @@ def get_library() -> dict:
     return categories
 
 
+@app.post("/api/library/reidentify")
+async def reidentify_item(request: Request) -> dict:
+    from app.metadata import identify_dvd
+    body = await request.json()
+    category = body.get("category", "Movies")
+    folder_name = body.get("name", "")
+    query_override = body.get("query", "") or folder_name
+    if category not in ("Movies", "TV") or not folder_name:
+        return {"ok": False, "error": "Invalid category or folder name."}
+
+    settings = load_settings()
+    src_dir = Path(settings.media_dir) / category / folder_name
+    if not src_dir.exists() or not src_dir.is_dir():
+        return {"ok": False, "error": f"Folder not found: {folder_name}"}
+
+    meta = identify_dvd(
+        query_override,
+        [1800, 1800, 1800] if category == "TV" else [7200],
+        tmdb_api_key=settings.tmdb_api_key,
+    )
+    new_folder = meta.safe_title if category == "TV" else meta.folder_name
+    dest_dir = Path(settings.media_dir) / category / new_folder
+    if dest_dir != src_dir:
+        if dest_dir.exists():
+            return {"ok": False, "error": f"Target already exists: {new_folder}"}
+        # Rename main movie file inside folder if single movie
+        if category == "Movies":
+            for f in src_dir.iterdir():
+                if f.is_file() and f.suffix.lower() in (".mp4", ".mkv", ".m4v"):
+                    f.rename(src_dir / f"{new_folder}{f.suffix}")
+                    break
+        src_dir.rename(dest_dir)
+    watcher.status.log(f"Re-identified '{folder_name}' -> '{new_folder}' ({meta.source})")
+    return {"ok": True, "old_name": folder_name, "new_name": new_folder, "source": meta.source}
+
+
 @app.get("/api/debug-drive")
 def debug_drive() -> dict:
     from app.ripper import run_cmd
@@ -143,6 +179,7 @@ MCP_TOOLS = [
     {"name": "discvault_scan", "description": "Trigger an immediate optical drive scan and rip.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_eject", "description": "Eject the optical disc drive.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_library", "description": "List ripped Movies, TV, and Music.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "discvault_reidentify", "description": "Re-identify and rename an existing Movies/TV folder in place (zero extra storage).", "inputSchema": {"type": "object", "properties": {"category": {"type": "string"}, "name": {"type": "string"}, "query": {"type": "string"}}}},
     {"name": "discvault_debug_drive", "description": "Inspect optical drive devices, blkid, lsdvd, and cd-discid.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_test_discord", "description": "Send a test notification to the configured Discord webhook.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "discvault_get_settings", "description": "Read DiscVault settings.", "inputSchema": {"type": "object", "properties": {}}},
@@ -177,6 +214,8 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
             payload = eject_disc()
         elif name == "discvault_library":
             payload = get_library()
+        elif name == "discvault_reidentify":
+            payload = await reidentify_item(request)
         elif name == "discvault_debug_drive":
             payload = debug_drive()
         elif name == "discvault_test_discord":
