@@ -1,0 +1,20 @@
+# Changelog
+
+## v0.4.2
+- Added live HandBrake Pass (`1/2`, `2/2`), ETA, and encode speed (`fps`) telemetry on the dashboard and `/api/status`.
+- Expanded the activity log buffer to 250 lines with 10% milestone progress entries and output file sizes.
+
+## v0.4.1
+- Added live **Edit Title** override button so you can fix or set a movie/show title while a disc is actively ripping.
+
+## v0.4.0
+- Fixed `0xff` UTF-8 decode crash in `HandBrakeCLI` output (fixed Year 7 Part 1).
+- Added `lsdvd` disc-title fallback when `blkid` returns an empty label (`Unknown DVD` fix) and stripped `HP1`–`HP8` shorthand prefixes.
+- Added zero-storage **Re-Identify** button on Movies/TV library items.
+- Switched default DVD container option to MKV for toggleable Jellyfin subtitles (while keeping existing MP4 settings intact).
+
+## v0.3.3 - v0.3.4
+- Added **Test Discord** button (`/api/test-discord`, `discvault_test_discord` MCP tool) and increased `HandBrakeCLI --scan` timeout to 120s.
+
+## v0.3.0 - v0.3.2
+- Modernized dashboard UI with Auto Mode default, multi-source metadata fallbacks (MusicBrainz, GnuDB, TMDb, TVMaze, iTunes), Discord webhooks, and `lsdvd` parser fix.

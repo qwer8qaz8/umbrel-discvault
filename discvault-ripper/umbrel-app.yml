@@ -11,6 +11,9 @@ description: >-
   DVDs are decrypted, identified via disc label & TMDb, compressed with
   HandBrake to save storage, and raw intermediate rips are automatically cleaned
   up. Optional rclone cloud sync included.
+releaseNotes: >-
+  v0.4.2: Added live Pass (1/2, 2/2), ETA, encode speed (fps), detailed
+  milestone logs, live Edit Title override while ripping, and Re-Identify.
 developer: Liam Rusert
 website: https://github.com/qwer8qaz8/umbrel-discvault
 dependencies: []
