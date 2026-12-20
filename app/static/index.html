@@ -177,6 +177,7 @@
         <div class="stat"><div class="stat-label">Source Video</div><div id="statRes" class="stat-val">Auto</div></div>
         <div class="stat"><div class="stat-label">Audio Track</div><div id="statAudio" class="stat-val">Auto</div></div>
         <div class="stat"><div class="stat-label">Active Preset</div><div id="statPreset" class="stat-val">Auto</div></div>
+        <div class="stat"><div class="stat-label">ETA / Speed</div><div id="statEta" class="stat-val">--</div></div>
       </div>
     </section>
 
@@ -284,6 +285,8 @@
       document.getElementById('statRes').textContent = s.source_resolution || 'Auto';
       document.getElementById('statAudio').textContent = s.source_audio || 'Auto';
       document.getElementById('statPreset').textContent = s.active_preset || 'Auto';
+      const etaParts = [s.encode_pass, s.eta ? `ETA ${s.eta}` : null, s.encode_fps].filter(Boolean);
+      document.getElementById('statEta').textContent = etaParts.length ? etaParts.join(' · ') : '--';
 
       document.getElementById('logs').textContent = (s.logs || []).join('\n') || 'No logs yet.';
     }

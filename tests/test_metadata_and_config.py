@@ -76,3 +76,13 @@ def test_parse_lsdvd_durations():
   ],
 );"""
     assert DiscWatcher._parse_lsdvd_durations(sample) == [(1, 9132), (2, 19)]
+
+
+def test_parse_handbrake_line():
+    line = "Encoding: task 2 of 2, 14.32 % (42.15 fps, avg 39.80 fps, ETA 00h48m12s)"
+    parsed = DiscWatcher.parse_handbrake_line(line)
+    assert parsed is not None
+    assert parsed["pct"] == 14.32
+    assert parsed["pass_str"] == "Pass 2/2"
+    assert parsed["fps"] == "42.15 fps"
+    assert parsed["eta"] == "00h48m12s"

@@ -36,7 +36,10 @@ class RipStatus:
     source_resolution: Optional[str] = None
     source_audio: Optional[str] = None
     active_preset: Optional[str] = None
-    logs: deque[str] = field(default_factory=lambda: deque(maxlen=150))
+    eta: Optional[str] = None
+    encode_fps: Optional[str] = None
+    encode_pass: Optional[str] = None
+    logs: deque[str] = field(default_factory=lambda: deque(maxlen=250))
 
     def log(self, msg: str) -> None:
         ts = time.strftime("%H:%M:%S")
@@ -67,6 +70,9 @@ class RipStatus:
             "source_resolution": self.source_resolution,
             "source_audio": self.source_audio,
             "active_preset": self.active_preset,
+            "eta": self.eta,
+            "encode_fps": self.encode_fps,
+            "encode_pass": self.encode_pass,
             "free_gb": free_gb,
             "total_gb": total_gb,
             "logs": list(self.logs),
@@ -471,6 +477,23 @@ class DiscWatcher:
         has_surround = bool(re.search(r"(5\.1|6\.1|7\.1)\s*(ch|channel)", output, re.IGNORECASE))
         return (width, height, has_surround)
 
+    @staticmethod
+    def parse_handbrake_line(line: str) -> Optional[dict]:
+        """Extract percentage, pass (task X of Y), fps, and ETA from HandBrakeCLI output."""
+        m_pct = re.search(r"(\d+\.\d+)\s*%", line)
+        if not m_pct:
+            return None
+        pct = float(m_pct.group(1))
+        m_task = re.search(r"task\s+(\d+)\s+of\s+(\d+)", line, re.IGNORECASE)
+        m_fps = re.search(r"\(([\d.]+)\s*fps", line, re.IGNORECASE)
+        m_eta = re.search(r"ETA\s+([0-9hms]+)", line, re.IGNORECASE)
+        return {
+            "pct": pct,
+            "pass_str": f"Pass {m_task.group(1)}/{m_task.group(2)}" if m_task else None,
+            "fps": f"{m_fps.group(1)} fps" if m_fps else None,
+            "eta": m_eta.group(1) if m_eta else None,
+        }
+
     def _run_handbrake(
         self,
         source: Path,
@@ -493,7 +516,7 @@ class DiscWatcher:
             self.status.active_preset = preset
 
         free_gb = shutil.disk_usage(settings.media_dir).free / (1024 ** 3)
-        self.status.log(f"Free storage in media dir: {free_gb:.1f} GB")
+        self.status.log(f"Free storage in media dir: {free_gb:.1f} GB | Output: {dest.name}")
 
         cmd = [
             "HandBrakeCLI",
@@ -508,6 +531,7 @@ class DiscWatcher:
         if title_num is not None:
             cmd += ["-t", str(title_num)]
 
+        self.status.log(f"Starting HandBrakeCLI (title={title_num or 'file'}, preset='{preset}', RF={settings.handbrake_quality_rf})")
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -518,14 +542,28 @@ class DiscWatcher:
             bufsize=1,
         )
         assert proc.stdout is not None
+        last_logged_decile = -1
         for line in proc.stdout:
-            m = re.search(r"(\d+\.\d+)\s*%", line)
-            if m:
-                pct = float(m.group(1))
+            parsed = self.parse_handbrake_line(line)
+            if parsed:
+                pct = parsed["pct"]
                 self.status.progress_percent = min(99.9, base_pct + (pct / 100.0) * span)
+                self.status.encode_pass = parsed["pass_str"]
+                self.status.encode_fps = parsed["fps"]
+                self.status.eta = parsed["eta"]
+                parts = [p for p in (parsed["pass_str"], parsed["fps"], f"ETA {parsed['eta']}" if parsed["eta"] else None) if p]
+                if parts:
+                    self.status.current_task = f"Encoding ({' · '.join(parts)})"
+                decile = int(pct // 10)
+                if decile > last_logged_decile and decile > 0:
+                    last_logged_decile = decile
+                    self.status.log(f"Progress {pct:.1f}% ({' | '.join(parts) if parts else 'encoding'})")
         rc = proc.wait()
         if rc != 0:
             raise RuntimeError(f"HandBrakeCLI failed with exit code {rc}")
+        if dest.exists():
+            size_mb = dest.stat().st_size / (1024 * 1024)
+            self.status.log(f"Encoded {dest.name} ({size_mb:.1f} MB)")
 
     def _maybe_cloud_sync(self, settings: Settings, local_dir: Path, remote_subpath: str) -> None:
         if not settings.cloud_sync_enabled or not settings.rclone_remote.strip():
