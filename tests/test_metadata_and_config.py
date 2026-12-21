@@ -118,3 +118,13 @@ def test_persistent_rip_history_skips_moved_discs(tmp_path: Path, monkeypatch):
     # Clear single entry
     assert watcher2.clear_history("dvd:HARRY_POTTER_5", settings=s) == 1
     assert watcher2.get_history(settings=s) == {}
+
+
+def test_parse_handbrake_scan_durations():
+    sample = """+ title 1:
+  + Main Feature
+  + duration: 02:18:12
++ title 2:
+  + duration: 00:05:30
+"""
+    assert DiscWatcher._parse_handbrake_scan_durations(sample) == [(1, 8292), (2, 330)]

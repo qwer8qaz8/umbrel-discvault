@@ -255,14 +255,26 @@ class DiscWatcher:
                     sig = f"dvd:{label}:{uuid}:{len(durations)}"
                     return ("dvd", sig, {"label": label, "durations": durations})
 
-            # If drive is still spinning up, wait briefly and retry once before checking CD
+            # If drive is still spinning up, wait briefly and retry once before checking CD/Blu-ray
             if attempt == 0 and not fs_type:
                 time.sleep(2.5)
             else:
                 break
 
-        # If blkid found a UDF/ISO9660 filesystem, don't treat it as an Audio CD
-        if fs_type in ("udf", "iso9660"):
+        # 2. Check Blu-ray / UDF disc via HandBrakeCLI --scan if lsdvd didn't match
+        if fs_type == "udf":
+            self.status.log(f"Scanning UDF/Blu-ray disc ({label or 'no label'})...")
+            hb_scan = run_cmd(["HandBrakeCLI", "-i", device, "--scan"], timeout=120)
+            scan_out = (hb_scan.stdout or "") + "\n" + (hb_scan.stderr or "")
+            bd_durations = self._parse_handbrake_scan_durations(scan_out)
+            if bd_durations:
+                sig = f"bd:{label}:{uuid}:{len(bd_durations)}"
+                return ("dvd", sig, {"label": label, "durations": bd_durations, "is_bluray": True})
+            self.status.log(f"Detected {fs_type} disc ({label or 'no label'}), no readable titles found (check KEYDB.cfg if AACS-encrypted).")
+            return (None, None, {})
+
+        # If blkid found an ISO9660 filesystem, don't treat it as an Audio CD
+        if fs_type == "iso9660":
             self.status.log(f"Detected {fs_type} disc ({label or 'no label'}), waiting for lsdvd...")
             return (None, None, {})
 
@@ -289,6 +301,24 @@ class DiscWatcher:
         tracks = re.findall(r"['\"]?ix['\"]?\s*=>\s*(\d+).*?['\"]?length['\"]?\s*=>\s*([\d.]+)", output, re.DOTALL)
         for ix, length in tracks:
             durations.append((int(ix), int(float(length))))
+        return durations
+
+    @staticmethod
+    def _parse_handbrake_scan_durations(output: str) -> list[tuple[int, int]]:
+        """Parse HandBrakeCLI --scan output into list of (title_num, duration_seconds)."""
+        durations: list[tuple[int, int]] = []
+        current_title: Optional[int] = None
+        for line in output.splitlines():
+            m_title = re.match(r"^\s*\+\s*title\s+(\d+):", line)
+            if m_title:
+                current_title = int(m_title.group(1))
+                continue
+            if current_title is not None:
+                m_dur = re.match(r"^\s*\+\s*duration:\s*(\d+):(\d+):(\d+)", line)
+                if m_dur:
+                    h, m, s = int(m_dur.group(1)), int(m_dur.group(2)), int(m_dur.group(3))
+                    durations.append((current_title, h * 3600 + m * 60 + s))
+                    current_title = None
         return durations
 
     def _check_and_process(self, settings: Settings) -> None:

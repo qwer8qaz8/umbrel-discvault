@@ -13,6 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cdparanoia \
     cd-discid \
     lsdvd \
+    libbluray-bin \
+    libaacs0 \
+    libbdplus0 \
     eject \
     util-linux \
     libdvdread8 \
@@ -43,7 +46,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY app/ /app/app/
 
-RUN mkdir -p /config /staging /media
+RUN mkdir -p /config /staging /media /root/.config \
+    && ln -sf /config/aacs /root/.config/aacs
 
 EXPOSE 8383
 

@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.4.4
+- Added Blu-ray (`UDF`) disc detection & ripping support via `HandBrakeCLI --scan`, `libbluray-bin`, `libaacs0`, and `libbdplus0` (with `/config/aacs/KEYDB.cfg` support for encrypted Blu-rays).
+
 ## v0.4.3
 - Added persistent rip history (`/config/ripped_history.json`) so discs remain tracked even after moving ripped files out of DiscVault's media folder into Jellyfin.
 - Automatically skips re-ripping discs already recorded in history (with `POST /api/scan?force=true`, `GET /api/history`, and `DELETE /api/history` endpoints).
