@@ -101,7 +101,55 @@ class DiscWatcher:
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._last_signature: Optional[str] = None
+        self._active_signature: Optional[str] = None
+        self._force_rescan: bool = False
         self._override_meta: Optional[DiscMetadata] = None
+
+    @staticmethod
+    def _history_path(settings: Settings) -> Path:
+        return Path(settings.config_dir) / "ripped_history.json"
+
+    def _load_history(self, settings: Settings) -> dict[str, dict]:
+        path = self._history_path(settings)
+        if not path.exists():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _record_history(self, settings: Settings, signature: str, label: str) -> None:
+        if not signature:
+            return
+        path = self._history_path(settings)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        history = self._load_history(settings)
+        history[signature] = {
+            "label": label,
+            "disc_type": self.status.disc_type or "unknown",
+            "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+
+    def get_history(self, settings: Optional[Settings] = None) -> dict[str, dict]:
+        return self._load_history(settings or load_settings())
+
+    def clear_history(self, signature: Optional[str] = None, settings: Optional[Settings] = None) -> int:
+        cfg = settings or load_settings()
+        path = self._history_path(cfg)
+        history = self._load_history(cfg)
+        if signature is None:
+            removed = len(history)
+            if path.exists():
+                path.unlink()
+            return removed
+        if signature in history:
+            del history[signature]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+            return 1
+        return 0
 
     def override_active_title(self, query: str) -> dict:
         """Override the title of the currently ripping/encoding disc."""
@@ -136,8 +184,9 @@ class DiscWatcher:
         if self._thread:
             self._thread.join(timeout=5)
 
-    def trigger_scan(self) -> None:
+    def trigger_scan(self, force: bool = False) -> None:
         self._last_signature = None
+        self._force_rescan = force
         self._trigger_event.set()
 
     def eject_disc(self) -> bool:
@@ -251,7 +300,19 @@ class DiscWatcher:
         if signature == self._last_signature:
             return
 
+        force = self._force_rescan
+        self._force_rescan = False
+        history = self._load_history(settings)
+        if not force and signature in history:
+            self._last_signature = signature
+            prev_label = history[signature].get("label", signature)
+            self.status.state = "idle"
+            self.status.current_task = f"Already ripped: {prev_label} (skipped)"
+            self.status.log(f"Skipping already-ripped disc ({signature}): {prev_label}")
+            return
+
         self._last_signature = signature
+        self._active_signature = signature
         with self._lock:
             self._override_meta = None
         self.status.last_error = None
@@ -591,6 +652,10 @@ class DiscWatcher:
             self.status.log(f"Discord webhook warning: {exc}")
 
     def _finish_job(self, settings: Settings, label: str) -> None:
+        if self._active_signature:
+            self._record_history(settings, self._active_signature, label)
+            self.status.log(f"Logged to rip history ({self._active_signature})")
+            self._active_signature = None
         self.status.progress_percent = 100.0
         self.status.state = "completed"
         self.status.last_completed = label

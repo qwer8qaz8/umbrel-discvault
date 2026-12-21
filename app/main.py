@@ -40,9 +40,20 @@ def get_status() -> dict:
 
 
 @app.post("/api/scan")
-def trigger_scan() -> dict:
-    watcher.trigger_scan()
-    return {"ok": True}
+def trigger_scan(force: bool = False) -> dict:
+    watcher.trigger_scan(force=force)
+    return {"ok": True, "force": force}
+
+
+@app.get("/api/history")
+def get_history() -> dict:
+    return {"history": watcher.get_history()}
+
+
+@app.delete("/api/history")
+def clear_history(signature: str | None = None) -> dict:
+    removed = watcher.clear_history(signature=signature)
+    return {"ok": True, "removed": removed}
 
 
 @app.post("/api/eject")

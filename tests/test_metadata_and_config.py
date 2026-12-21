@@ -86,3 +86,35 @@ def test_parse_handbrake_line():
     assert parsed["pass_str"] == "Pass 2/2"
     assert parsed["fps"] == "42.15 fps"
     assert parsed["eta"] == "00h48m12s"
+
+
+def test_persistent_rip_history_skips_moved_discs(tmp_path: Path, monkeypatch):
+    cfg_dir = str(tmp_path / "config")
+    s = Settings(config_dir=cfg_dir, eject_after_rip=False)
+    watcher = DiscWatcher()
+    watcher._active_signature = "dvd:HARRY_POTTER_5"
+    watcher.status.disc_type = "movie"
+    watcher._finish_job(s, "Harry Potter and the Order of the Phoenix (2007)")
+
+    # New watcher instance simulates container restart / files moved to Jellyfin
+    watcher2 = DiscWatcher()
+    monkeypatch.setattr(
+        watcher2,
+        "_probe_disc",
+        lambda _dev: ("dvd", "dvd:HARRY_POTTER_5", {"label": "HARRY_POTTER_5", "durations": [(1, 8280)]}),
+    )
+    called = []
+    monkeypatch.setattr(watcher2, "_process_dvd", lambda _s, _i: called.append(True))
+
+    watcher2._check_and_process(s)
+    assert called == []
+    assert "Already ripped:" in watcher2.status.current_task
+
+    # Force rescan overrides history skip
+    watcher2.trigger_scan(force=True)
+    watcher2._check_and_process(s)
+    assert called == [True]
+
+    # Clear single entry
+    assert watcher2.clear_history("dvd:HARRY_POTTER_5", settings=s) == 1
+    assert watcher2.get_history(settings=s) == {}

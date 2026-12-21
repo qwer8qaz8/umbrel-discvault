@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.3
+- Added persistent rip history (`/config/ripped_history.json`) so discs remain tracked even after moving ripped files out of DiscVault's media folder into Jellyfin.
+- Automatically skips re-ripping discs already recorded in history (with `POST /api/scan?force=true`, `GET /api/history`, and `DELETE /api/history` endpoints).
+
 ## v0.4.2
 - Added live HandBrake Pass (`1/2`, `2/2`), ETA, and encode speed (`fps`) telemetry on the dashboard and `/api/status`.
 - Expanded the activity log buffer to 250 lines with 10% milestone progress entries and output file sizes.
