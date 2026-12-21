@@ -19,7 +19,7 @@ services:
       - /dev:/dev
       - ${APP_DATA_DIR}/data/config:/config
       - ${APP_DATA_DIR}/data/staging:/staging
-      - ${UMBREL_ROOT}/home/Downloads/DiscVault:/media
+      - ${UMBREL_ROOT}/home/Downloads:/media
     environment:
       - DISCVAULT_DEVICE=/dev/sr0
       - DISCVAULT_MEDIA_DIR=/media
