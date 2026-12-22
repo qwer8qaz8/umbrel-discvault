@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libdvdread8 \
     curl \
     ca-certificates \
+    tzdata \
     bzip2 \
     build-essential \
     rclone \

@@ -128,3 +128,32 @@ def test_parse_handbrake_scan_durations():
   + duration: 00:05:30
 """
     assert DiscWatcher._parse_handbrake_scan_durations(sample) == [(1, 8292), (2, 330)]
+
+
+def test_persistent_logs_and_adaptive_duration_tracking(tmp_path: Path):
+    from app.ripper import RipStatus, _format_compact_eta, _format_duration, _parse_eta_seconds
+
+    assert _format_duration(3665) == "1h 01m 05s"
+    assert _format_duration(125) == "2m 05s"
+    assert _parse_eta_seconds("01h02m03s") == 3723.0
+    assert _format_compact_eta(125) == "02m05s"
+
+    log_file = tmp_path / "config" / "discvault.log"
+    st = RipStatus(log_path=log_file)
+    st.log("First persistent log entry")
+    assert log_file.exists()
+    content = log_file.read_text(encoding="utf-8")
+    assert "First persistent log entry" in content
+
+    st2 = RipStatus(log_path=log_file)
+    st2.load_recent_logs()
+    assert any("First persistent log entry" in line for line in st2.logs)
+
+    s = Settings(config_dir=str(tmp_path / "config"), eject_after_rip=False)
+    watcher = DiscWatcher()
+    watcher.status.disc_type = "movie"
+    watcher._record_history(s, "dvd:M1", "Movie 1", duration_seconds=600.0, source_units=3000.0)
+    watcher._record_history(s, "dvd:M2", "Movie 2", duration_seconds=900.0, source_units=3000.0)
+    rate = watcher._estimate_rate(s, "movie")
+    assert rate is not None
+    assert abs(rate - 0.25) < 1e-4

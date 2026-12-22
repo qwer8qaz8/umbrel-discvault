@@ -26,3 +26,4 @@ services:
       - DISCVAULT_STAGING_DIR=/staging
       - DISCVAULT_CONFIG_DIR=/config
       - DISCVAULT_PORT=8383
+      - TZ=America/Chicago

@@ -21,6 +21,38 @@ from app.config import Settings, load_settings
 from app.metadata import DiscMetadata, identify_audio_cd, identify_dvd
 
 
+def _format_duration(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    hours, rem = divmod(total, 3600)
+    mins, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours}h {mins:02d}m {secs:02d}s"
+    if mins > 0:
+        return f"{mins}m {secs:02d}s"
+    return f"{secs}s"
+
+
+def _parse_eta_seconds(eta_str: Optional[str]) -> Optional[float]:
+    if not eta_str:
+        return None
+    m = re.match(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$", eta_str.strip(), re.IGNORECASE)
+    if not m or not any(m.groups()):
+        return None
+    h = int(m.group(1) or 0)
+    mins = int(m.group(2) or 0)
+    s = int(m.group(3) or 0)
+    return float(h * 3600 + mins * 60 + s)
+
+
+def _format_compact_eta(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    hours, rem = divmod(total, 3600)
+    mins, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours:02d}h{mins:02d}m{secs:02d}s"
+    return f"{mins:02d}m{secs:02d}s"
+
+
 @dataclass
 class RipStatus:
     state: str = "idle"  # idle | detecting | ripping | encoding | syncing | completed | error
@@ -40,12 +72,37 @@ class RipStatus:
     encode_fps: Optional[str] = None
     encode_pass: Optional[str] = None
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=250))
+    log_path: Optional[Path] = field(default=None, repr=False)
+
+    def load_recent_logs(self, tail_lines: int = 250) -> None:
+        if not self.log_path or not self.log_path.exists():
+            return
+        try:
+            lines = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            self.logs.clear()
+            for line in lines[-tail_lines:]:
+                if line.strip():
+                    self.logs.append(line)
+        except Exception:
+            pass
 
     def log(self, msg: str) -> None:
-        ts = time.strftime("%H:%M:%S")
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
         line = f"[{ts}] {msg}"
         self.logs.append(line)
         print(line, flush=True)
+        if self.log_path is not None:
+            try:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                if self.log_path.exists() and self.log_path.stat().st_size > 5 * 1024 * 1024:
+                    backup = self.log_path.with_suffix(".log.1")
+                    if backup.exists():
+                        backup.unlink()
+                    self.log_path.rename(backup)
+                with self.log_path.open("a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except Exception:
+                pass
 
     def to_dict(self) -> dict:
         free_gb = 0.0
@@ -95,6 +152,8 @@ def run_cmd(cmd: list[str], cwd: Optional[Path] = None, timeout: Optional[int] =
 class DiscWatcher:
     def __init__(self) -> None:
         self.status = RipStatus()
+        self.status.log_path = Path(load_settings().config_dir) / "discvault.log"
+        self.status.load_recent_logs()
         self.status.makemkv_available = shutil.which("makemkvcon") is not None
         self._stop_event = threading.Event()
         self._trigger_event = threading.Event()
@@ -104,6 +163,8 @@ class DiscWatcher:
         self._active_signature: Optional[str] = None
         self._force_rescan: bool = False
         self._override_meta: Optional[DiscMetadata] = None
+        self._job_started_at: Optional[float] = None
+        self._active_source_units: float = 0.0
 
     @staticmethod
     def _history_path(settings: Settings) -> Path:
@@ -119,17 +180,58 @@ class DiscWatcher:
         except Exception:
             return {}
 
-    def _record_history(self, settings: Settings, signature: str, label: str) -> None:
+    def _estimate_rate(self, settings: Settings, disc_type: str) -> Optional[float]:
+        """Return historical wall-clock seconds per source unit (source-second or track) for disc_type."""
+        history = self._load_history(settings)
+        rates: list[float] = []
+        # Prefer exact disc_type match; fall back to any video disc (movie/tv/dvd) if needed.
+        entries = list(history.values())
+        for entry in reversed(entries):
+            if not isinstance(entry, dict):
+                continue
+            rate = entry.get("rate")
+            if isinstance(rate, (int, float)) and rate > 0 and entry.get("disc_type") == disc_type:
+                rates.append(float(rate))
+                if len(rates) >= 10:
+                    break
+        if not rates and disc_type in ("movie", "tv", "dvd"):
+            for entry in reversed(entries):
+                if not isinstance(entry, dict):
+                    continue
+                rate = entry.get("rate")
+                if isinstance(rate, (int, float)) and rate > 0 and entry.get("disc_type") in ("movie", "tv", "dvd"):
+                    rates.append(float(rate))
+                    if len(rates) >= 10:
+                        break
+        if not rates:
+            return None
+        return sum(rates) / len(rates)
+
+    def _record_history(
+        self,
+        settings: Settings,
+        signature: str,
+        label: str,
+        duration_seconds: Optional[float] = None,
+        source_units: Optional[float] = None,
+    ) -> None:
         if not signature:
             return
         path = self._history_path(settings)
         path.parent.mkdir(parents=True, exist_ok=True)
         history = self._load_history(settings)
-        history[signature] = {
+        entry: dict = {
             "label": label,
             "disc_type": self.status.disc_type or "unknown",
-            "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "completed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        if duration_seconds is not None and duration_seconds >= 0:
+            entry["duration_seconds"] = round(duration_seconds, 1)
+        if source_units is not None and source_units > 0:
+            entry["source_units"] = round(source_units, 1)
+            if duration_seconds is not None and duration_seconds > 0:
+                entry["rate"] = round(duration_seconds / source_units, 4)
+        history[signature] = entry
         path.write_text(json.dumps(history, indent=2), encoding="utf-8")
 
     def get_history(self, settings: Optional[Settings] = None) -> dict[str, dict]:
@@ -343,9 +445,12 @@ class DiscWatcher:
 
         self._last_signature = signature
         self._active_signature = signature
+        self._job_started_at = time.monotonic()
+        self._active_source_units = 0.0
         with self._lock:
             self._override_meta = None
         self.status.last_error = None
+        self.status.eta = None
         self.status.state = "detecting"
         self.status.progress_percent = 0.0
         self.status.current_task = "Identifying inserted disc..."
@@ -362,6 +467,14 @@ class DiscWatcher:
         self.status.disc_title = f"{meta.artist} - {meta.title}"
         self.status.log(f"Identified Audio CD ({meta.source}): {self.status.disc_title}")
 
+        track_count = float(info.get("track_count") or 1)
+        self._active_source_units = track_count
+        hist_rate = self._estimate_rate(settings, "audio_cd")
+        if hist_rate is not None:
+            est_sec = track_count * hist_rate
+            self.status.eta = _format_compact_eta(est_sec)
+            self.status.log(f"Adaptive ETA from past CDs: ~{_format_duration(est_sec)}")
+
         staging = Path(settings.staging_dir) / f"cd_{info['disc_id']}"
         staging.mkdir(parents=True, exist_ok=True)
         out_dir = Path(settings.media_dir) / "Music" / meta.folder_name
@@ -369,13 +482,16 @@ class DiscWatcher:
 
         self.status.state = "ripping"
         self.status.current_task = f"Ripping Audio CD: {self.status.disc_title}"
+        rip_t0 = time.monotonic()
         rip = run_cmd(["cdparanoia", "-B", "-d", settings.device], cwd=staging)
         if rip.returncode != 0:
             raise RuntimeError(f"cdparanoia failed: {rip.stderr.strip()}")
+        self.status.log(f"Audio CD rip finished in {_format_duration(time.monotonic() - rip_t0)}")
 
         wav_files = sorted(staging.glob("track*.wav"))
         total = max(len(wav_files), 1)
         self.status.state = "encoding"
+        enc_t0 = time.monotonic()
 
         for idx, wav in enumerate(wav_files, start=1):
             track_meta = meta.tracks[idx - 1] if idx - 1 < len(meta.tracks) else None
@@ -386,6 +502,9 @@ class DiscWatcher:
 
             self.status.current_task = f"Encoding track {idx}/{total}: {track_title}"
             self.status.progress_percent = ((idx - 1) / total) * 100.0
+            if idx > 1:
+                avg_track = (time.monotonic() - enc_t0) / (idx - 1)
+                self.status.eta = _format_compact_eta(avg_track * (total - idx + 1))
 
             ff_cmd = ["ffmpeg", "-y", "-i", str(wav)]
             if ext == "flac":
@@ -398,6 +517,8 @@ class DiscWatcher:
                 raise RuntimeError(f"ffmpeg failed on {wav.name}: {enc.stderr.strip()}")
 
             self._tag_audio(dest, meta, idx, track_title)
+
+        self.status.log(f"Audio CD encoding finished in {_format_duration(time.monotonic() - enc_t0)}")
 
         if settings.delete_staging_after_encode:
             shutil.rmtree(staging, ignore_errors=True)
@@ -464,6 +585,17 @@ class DiscWatcher:
 
         ext = "mp4" if settings.dvd_format == "mp4" else "mkv"
         total = len(selected)
+        dur_map = dict(durations_list)
+        total_source_sec = float(sum(dur_map.get(t, 0) for t in selected))
+        self._active_source_units = total_source_sec
+        hist_rate = self._estimate_rate(settings, meta.kind)
+        if hist_rate is not None and total_source_sec > 0:
+            est_sec = total_source_sec * hist_rate
+            self.status.eta = _format_compact_eta(est_sec)
+            self.status.log(
+                f"Adaptive ETA from past {meta.kind} rips: ~{_format_duration(est_sec)} "
+                f"(rate {hist_rate:.2f}x for {_format_duration(total_source_sec)} source)"
+            )
 
         # If MakeMKV is installed, rip raw MKV to staging first then compress with HandBrake & delete raw MKV.
         # Otherwise, HandBrakeCLI + libdvdcss2 decrypts and compresses directly in one pass.
@@ -472,9 +604,11 @@ class DiscWatcher:
             staging.mkdir(parents=True, exist_ok=True)
             self.status.state = "ripping"
             self.status.current_task = f"Decrypting DVD with MakeMKV: {meta.safe_title}"
+            mk_t0 = time.monotonic()
             mk_res = run_cmd(["makemkvcon", "mkv", f"dev:{settings.device}", "all", str(staging)])
             if mk_res.returncode != 0:
                 raise RuntimeError(f"makemkvcon failed: {mk_res.stderr.strip()}")
+            self.status.log(f"MakeMKV decrypt finished in {_format_duration(time.monotonic() - mk_t0)}")
 
             mkv_files = sorted(staging.glob("*.mkv"))
             self.status.state = "encoding"
@@ -486,7 +620,15 @@ class DiscWatcher:
                 )
                 dest = out_dir / name
                 self.status.current_task = f"Compressing {idx}/{len(mkv_files)} with HandBrake..."
-                self._run_handbrake(mkv, dest, settings, base_pct=(idx - 1) / max(len(mkv_files), 1) * 100.0, span=100.0 / max(len(mkv_files), 1))
+                self._run_handbrake(
+                    mkv,
+                    dest,
+                    settings,
+                    base_pct=(idx - 1) / max(len(mkv_files), 1) * 100.0,
+                    span=100.0 / max(len(mkv_files), 1),
+                    source_duration_sec=total_source_sec / max(len(mkv_files), 1),
+                    hist_rate=hist_rate,
+                )
                 if settings.delete_staging_after_encode:
                     mkv.unlink(missing_ok=True)
             if settings.delete_staging_after_encode:
@@ -508,6 +650,8 @@ class DiscWatcher:
                     title_num=title_num,
                     base_pct=(idx - 1) / total * 100.0,
                     span=100.0 / total,
+                    source_duration_sec=float(dur_map.get(title_num, 0)),
+                    hist_rate=hist_rate,
                 )
 
         with self._lock:
@@ -593,6 +737,8 @@ class DiscWatcher:
         title_num: Optional[int] = None,
         base_pct: float = 0.0,
         span: float = 100.0,
+        source_duration_sec: float = 0.0,
+        hist_rate: Optional[float] = None,
     ) -> None:
         preset = settings.handbrake_preset.strip()
         if not preset or preset.lower() == "auto":
@@ -623,6 +769,7 @@ class DiscWatcher:
             cmd += ["-t", str(title_num)]
 
         self.status.log(f"Starting HandBrakeCLI (title={title_num or 'file'}, preset='{preset}', RF={settings.handbrake_quality_rf})")
+        hb_t0 = time.monotonic()
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -641,8 +788,17 @@ class DiscWatcher:
                 self.status.progress_percent = min(99.9, base_pct + (pct / 100.0) * span)
                 self.status.encode_pass = parsed["pass_str"]
                 self.status.encode_fps = parsed["fps"]
-                self.status.eta = parsed["eta"]
-                parts = [p for p in (parsed["pass_str"], parsed["fps"], f"ETA {parsed['eta']}" if parsed["eta"] else None) if p]
+                eta_display = parsed["eta"]
+                if hist_rate is not None and source_duration_sec > 0:
+                    adaptive_rem = max(0.0, source_duration_sec * hist_rate * (1.0 - pct / 100.0))
+                    hb_sec = _parse_eta_seconds(parsed["eta"])
+                    if hb_sec is not None:
+                        weight = min(1.0, max(0.0, pct / 100.0))
+                        eta_display = _format_compact_eta((1.0 - weight) * adaptive_rem + weight * hb_sec)
+                    else:
+                        eta_display = _format_compact_eta(adaptive_rem)
+                self.status.eta = eta_display
+                parts = [p for p in (parsed["pass_str"], parsed["fps"], f"ETA {eta_display}" if eta_display else None) if p]
                 if parts:
                     self.status.current_task = f"Encoding ({' · '.join(parts)})"
                 decile = int(pct // 10)
@@ -652,9 +808,10 @@ class DiscWatcher:
         rc = proc.wait()
         if rc != 0:
             raise RuntimeError(f"HandBrakeCLI failed with exit code {rc}")
+        hb_elapsed = time.monotonic() - hb_t0
         if dest.exists():
             size_mb = dest.stat().st_size / (1024 * 1024)
-            self.status.log(f"Encoded {dest.name} ({size_mb:.1f} MB)")
+            self.status.log(f"Encoded {dest.name} ({size_mb:.1f} MB in {_format_duration(hb_elapsed)})")
 
     def _maybe_cloud_sync(self, settings: Settings, local_dir: Path, remote_subpath: str) -> None:
         if not settings.cloud_sync_enabled or not settings.rclone_remote.strip():
@@ -662,11 +819,12 @@ class DiscWatcher:
         self.status.state = "syncing"
         self.status.current_task = f"Syncing to cloud: {settings.rclone_remote}/{remote_subpath}"
         self.status.log(self.status.current_task)
+        sync_t0 = time.monotonic()
         res = run_cmd(["rclone", "copy", str(local_dir), f"{settings.rclone_remote.rstrip('/')}/{remote_subpath}"])
         if res.returncode != 0:
             self.status.log(f"Cloud sync warning: {res.stderr.strip()}")
         else:
-            self.status.log("Cloud sync completed.")
+            self.status.log(f"Cloud sync completed in {_format_duration(time.monotonic() - sync_t0)}.")
 
     def _notify_discord(self, settings: Settings, title: str, description: str, color: int = 0x38BDF8) -> None:
         url = (settings.discord_webhook_url or "").strip()
@@ -682,19 +840,30 @@ class DiscWatcher:
             self.status.log(f"Discord webhook warning: {exc}")
 
     def _finish_job(self, settings: Settings, label: str) -> None:
+        elapsed = max(0.0, time.monotonic() - self._job_started_at) if self._job_started_at is not None else 0.0
+        dur_str = _format_duration(elapsed)
         if self._active_signature:
-            self._record_history(settings, self._active_signature, label)
-            self.status.log(f"Logged to rip history ({self._active_signature})")
+            self._record_history(
+                settings,
+                self._active_signature,
+                label,
+                duration_seconds=elapsed,
+                source_units=self._active_source_units,
+            )
+            self.status.log(f"Logged to rip history ({self._active_signature}, {dur_str})")
             self._active_signature = None
+        self._job_started_at = None
+        self._active_source_units = 0.0
         self.status.progress_percent = 100.0
+        self.status.eta = None
         self.status.state = "completed"
         self.status.last_completed = label
-        self.status.current_task = f"Completed: {label}"
-        self.status.log(f"Completed: {label}")
+        self.status.current_task = f"Completed: {label} ({dur_str})"
+        self.status.log(f"Completed: {label} (took {dur_str})")
         self._notify_discord(
             settings,
             f"DiscVault Completed: {label}",
-            f"Type: `{self.status.disc_type}` | Source: `{self.status.metadata_source or 'auto'}` | Preset: `{self.status.active_preset or 'auto'}`",
+            f"Type: `{self.status.disc_type}` | Duration: `{dur_str}` | Source: `{self.status.metadata_source or 'auto'}` | Preset: `{self.status.active_preset or 'auto'}`",
             0x34D399,
         )
         if settings.eject_after_rip:

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.8
+- Added local system timestamps (`YYYY-MM-DD HH:MM:SS` with `tzdata` and `TZ=America/Chicago`).
+- Persisted logs to `/config/discvault.log` (with automatic size rotation and tail preload on startup).
+- Tracked per-stage and total rip/encode/sync durations in logs, `/config/ripped_history.json`, and Discord completion embeds.
+- Added adaptive historical ETA estimation that learns from past rip durations (`duration_seconds` / `source_duration_seconds` or track count) to improve completion estimates over time.
+
 ## v0.4.4
 - Added Blu-ray (`UDF`) disc detection & ripping support via `HandBrakeCLI --scan`, `libbluray-bin`, `libaacs0`, and `libbdplus0` (with `/config/aacs/KEYDB.cfg` support for encrypted Blu-rays).
 
